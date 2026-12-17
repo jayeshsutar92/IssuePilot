@@ -4,6 +4,7 @@ from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlmodel import Session
 
 from app.agent.schemas import PriorityEnum
@@ -11,13 +12,25 @@ from app.config import settings
 from app.database import get_session
 from app.models import IssueTriage, Repository
 from app.security import enforce_rate_limit, require_api_auth
-from app.services.triage import run_issue_triage
+from app.services.triage import get_triage_status, run_issue_triage, set_triage_status
 
 router = APIRouter(
     prefix="/api/issues",
     tags=["Issues"],
     dependencies=[Depends(require_api_auth)],
 )
+
+
+class ManualTriageResponse(BaseModel):
+    message: str
+    triage_status: str
+    issue: IssueTriage
+
+
+class TriageStatusResponse(BaseModel):
+    issue_id: uuid.UUID
+    status: str
+    reason: Optional[str] = None
 
 
 @router.get("", response_model=List[IssueTriage])
@@ -59,7 +72,31 @@ async def get_issue_details(
     return issue
 
 
-@router.post("/{issue_id}/triage")
+@router.get("/{issue_id}/status", response_model=TriageStatusResponse)
+async def get_issue_triage_status(
+    issue_id: uuid.UUID,
+    response: Response,
+    db: Session = Depends(get_session),
+):
+    response.headers["Cache-Control"] = "no-store"
+    issue = db.query(IssueTriage).filter(IssueTriage.id == issue_id).first()
+    if not issue:
+        raise HTTPException(status_code=404, detail="Issue not found")
+
+    tracked = await get_triage_status(issue_id)
+    if tracked:
+        return TriageStatusResponse(
+            issue_id=issue_id,
+            status=tracked.get("status") or "unknown",
+            reason=tracked.get("reason"),
+        )
+    return TriageStatusResponse(
+        issue_id=issue_id,
+        status="succeeded" if issue.triaged_at else "pending",
+    )
+
+
+@router.post("/{issue_id}/triage", response_model=ManualTriageResponse)
 async def trigger_manual_triage(
     issue_id: uuid.UUID,
     request: Request,
@@ -81,11 +118,8 @@ async def trigger_manual_triage(
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
 
-    # Clear current triage status to show loading in UI
-    issue.triaged_at = None
-    db.add(issue)
-    db.commit()
-    db.refresh(issue)
+    # Preserve existing valid triage data until replacement triage succeeds
+    await set_triage_status(issue.id, "queued")
 
     # Run triage in background task
     background_tasks.add_task(
@@ -98,4 +132,8 @@ async def trigger_manual_triage(
         issue.body,
     )
 
-    return {"message": "Triage triggered in background", "issue": issue}
+    return ManualTriageResponse(
+        message="Triage triggered in background",
+        triage_status="queued",
+        issue=issue,
+    )

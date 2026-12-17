@@ -7,7 +7,7 @@
 
 ## 1. Project Snapshot
 - **Project:** IssuePilot — AI-powered GitHub Issue Triage Assistant
-- **Current Status:** Working full-stack MVP deployed in production with multi-agent triage, GitHub sync/webhook ingestion, interactive dashboard, and all High (`H-1`–`H-5`) & Medium (`M-1`–`M-4`) security audit vulnerabilities resolved; low-severity hardening, frontend auth pairing, and expanded unit tests remain pending.
+- **Current Status:** Working full-stack MVP deployed in production with multi-agent triage, GitHub sync/webhook ingestion, interactive dashboard, and all High (`H-1`–`H-5`), Medium (`M-1`–`M-4`), and Low (`L-1`–`L-4`) security audit vulnerabilities resolved; frontend auth pairing and expanded unit tests remain pending.
 - **Live Deployment Targets:**
   - **Frontend (Vercel):** `https://issue-pilot-psi.vercel.app`
   - **Backend (Render):** `https://issuepilot.onrender.com`
@@ -44,10 +44,11 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 
 - [x] **Perimeter & Security Hardening (`H-1`–`H-5`):** Fail-closed `API_ACCESS_KEY` auth (`Authorization: Bearer` / `X-API-Key`) on `/api/repos` and `/api/issues` (`security.py`), mandatory `X-Hub-Signature-256` HMAC-SHA256 verification (`webhooks.py`), explicit `ALLOWED_ORIGINS` CORS + security headers (`main.py`, `frontend/next.config.ts`), 1 MB ASGI `MaxBodySizeMiddleware` + Redis sliding-window rate limiting, and strict `ConnectRepoRequest` validation + sanitized error handling (`repos.py`).
 - [x] **Application & DB Hardening (`M-1`–`M-4`):** XML delimiter prompt-injection guardrails across ADK agents (`nodes.py`), isolated `Session(engine)` in `sync_repository_issues` (`sync.py`, `repos.py`), strict `uuid.UUID` / `PriorityEnum` / Pydantic webhook validation + global `@app.exception_handler(Exception)` (`issues.py`, `webhooks.py`, `main.py`), and `SQL_ECHO=false` + production `DATABASE_URL` credential validation + parameterized `${POSTGRES_PASSWORD}` in `docker-compose.yml` (`config.py`, `database.py`).
+- [x] **Observability, UX & Build Hardening (`L-1`–`L-4`):** Explicit `GEMINI_API_KEY` vs `GOOGLE_API_KEY` precedence + production boot validation (`config.py`, `agent.py`, `main.py`), structured `logging` replacing `print()` + sanitized GitHub/sync errors (`github.py`, `sync.py`), `ManualTriageResponse` + Redis/fallback triage status tracking preserving prior valid results (`issues.py`, `triage.py`), and masked header status + read-only PAT copy + `npm ci` / `ARG NEXT_PUBLIC_API_URL` (`dashboard/page.tsx`, `frontend/Dockerfile`).
 
 ### Pending / Not Yet Implemented
 - [ ] **Per-User OAuth / Frontend Auth Pairing:** Currently uses shared `API_ACCESS_KEY` bearer/API-key auth; frontend UI (`dashboard/page.tsx`) must be paired to supply the auth header (e.g., via Next.js server proxy or auth flow) when `API_ACCESS_KEY` is enforced on Render.
-- [ ] **Low-Severity Hardening & Unit Tests (`L-1`–`L-4`):** Explicit `GEMINI_API_KEY` vs `GOOGLE_API_KEY` precedence logging, replacing bare `print()` calls in `github.py`/`sync.py`, manual triage error state persistence, `npm ci` in `frontend/Dockerfile`, and replacing `backend/tests/unit/test_dummy.py` with real backend/security tests remain pending.
+- [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 
 ---
 
@@ -65,9 +66,9 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
   - `ALLOWED_ORIGINS` (comma-separated explicit origins; defaults to `http://localhost:3000,https://issue-pilot-psi.vercel.app`)
   - Optional tuning vars: `MAX_REQUEST_BODY_BYTES` (`1048576`), `RATE_LIMIT_WINDOW_SECONDS` (`60`), `RATE_LIMIT_CONNECT_MAX` (`10`), `RATE_LIMIT_WEBHOOK_MAX` (`60`), `RATE_LIMIT_TRIAGE_MAX` (`20`)
   - Optional GCP/Vertex vars: `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` (set to `"global"` in Vertex fallback), `LOGS_BUCKET_NAME`
-- **Key Precedence Rule (`backend/app/agent/agent.py`):**
-  - If `GEMINI_API_KEY` is non-empty in `settings`, `agent.py` explicitly overwrites `os.environ["GOOGLE_API_KEY"] = settings.GEMINI_API_KEY` and sets `GOOGLE_GENAI_USE_VERTEXAI="False"`.
-  - If `GEMINI_API_KEY` is unset/empty, it attempts `google.auth.default()` and sets `GOOGLE_GENAI_USE_VERTEXAI="True"` (`GOOGLE_CLOUD_LOCATION="global"`). Always check both `GEMINI_API_KEY` and `GOOGLE_API_KEY` on Render so production does not fall back unexpectedly.
+- **Key Precedence Rule (`backend/app/config.py`, `backend/app/agent/agent.py`):**
+  - `GEMINI_API_KEY` takes explicit precedence over `GOOGLE_API_KEY` (with a warning logged without secrets if both differ); either sets `GOOGLE_GENAI_USE_VERTEXAI="False"`.
+  - Only if both `GEMINI_API_KEY` and `GOOGLE_API_KEY` are unset does `agent.py` attempt `google.auth.default()` for Vertex AI ADC (`GOOGLE_CLOUD_LOCATION="global"`, `GOOGLE_GENAI_USE_VERTEXAI="True"`). On boot in production (`IS_PRODUCTION`), missing AI provider credentials raise `RuntimeError`.
 - **Frontend Env Var (`frontend/src/app/dashboard/page.tsx`, `frontend/Dockerfile`):**
   - `NEXT_PUBLIC_API_URL` (compiled at build time; defaults to `https://issuepilot.onrender.com` when `NODE_ENV === "production"`, otherwise `http://localhost:8000`).
 - **Mandatory Production Constraints:**
@@ -80,11 +81,11 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 ---
 
 ## 5. Known Issues, Constraints & Next Steps
-- **Known Gaps:** Shared `API_ACCESS_KEY` auth needs frontend pairing (or GitHub OAuth multi-tenancy), low-severity items (`L-1`–`L-4`) remain open, and `test_dummy.py` is still a placeholder.
+- **Known Gaps:** Shared `API_ACCESS_KEY` auth needs frontend pairing (or GitHub OAuth multi-tenancy), and `test_dummy.py` is still a placeholder.
 - **Quota & Cost Constraints:** Gemini API calls (`gemini-2.5-flash`) are subject to rate limits (`429 RESOURCE_EXHAUSTED`) and token costs; `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
 - **Prioritized Next Steps:**
   1. Pair frontend `/dashboard` API calls with `API_ACCESS_KEY` via Next.js server routes/API proxy or implement GitHub OAuth per-user scoping.
-  2. Address remaining low-severity items (`L-1`–`L-4`, including `print()` replacement and `frontend/Dockerfile` `npm ci`) and replace `test_dummy.py` with comprehensive unit/security tests.
+  2. Replace `test_dummy.py` with comprehensive unit/security tests (and pass `--build-arg NEXT_PUBLIC_API_URL=...` for Docker frontend builds).
 
 ---
 

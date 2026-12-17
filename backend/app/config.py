@@ -1,3 +1,4 @@
+import logging
 import os
 from urllib.parse import urlparse
 
@@ -5,6 +6,8 @@ from dotenv import load_dotenv
 
 # Load env variables from .env if present
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_allowed_origins(raw: str) -> list[str]:
@@ -31,6 +34,21 @@ def validate_production_database_url(db_url: str, is_production: bool) -> None:
         )
 
 
+def resolve_ai_provider_mode(
+    gemini_api_key: str, google_api_key: str
+) -> tuple[str, str]:
+    """Resolve AI Studio key precedence without logging any secret values."""
+    if gemini_api_key:
+        if google_api_key and google_api_key != gemini_api_key:
+            logger.warning(
+                "Both GEMINI_API_KEY and GOOGLE_API_KEY are set; using GEMINI_API_KEY."
+            )
+        return ("GEMINI_API_KEY", gemini_api_key)
+    if google_api_key:
+        return ("GOOGLE_API_KEY", google_api_key)
+    return ("NONE", "")
+
+
 class Settings:
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development").strip().lower()
     IS_PRODUCTION: bool = ENVIRONMENT in {"prod", "production"} or bool(os.getenv("RENDER"))
@@ -42,7 +60,8 @@ class Settings:
     )
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     GITHUB_PAT: str = os.getenv("GITHUB_PAT", "")
-    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+    GOOGLE_API_KEY: str = os.getenv("GOOGLE_API_KEY", "").strip()
     API_ACCESS_KEY: str = os.getenv("API_ACCESS_KEY", "").strip()
     GITHUB_WEBHOOK_SECRET: str = os.getenv("GITHUB_WEBHOOK_SECRET", "").strip()
     ALLOWED_ORIGINS: list[str] = _parse_allowed_origins(

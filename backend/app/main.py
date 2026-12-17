@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.agent.agent import configure_ai_provider
 from app.config import settings
 from app.database import create_db_and_tables
 from app.routers import issues, repos, webhooks
@@ -127,10 +128,11 @@ app.add_middleware(
 )
 
 
-# Register database tables on startup
+# Register database tables and validate boot config on startup
 @app.on_event("startup")
 def on_startup():
     create_db_and_tables()
+    configure_ai_provider(fail_on_missing=settings.IS_PRODUCTION)
 
 
 # Include Routers

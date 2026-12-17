@@ -75,14 +75,14 @@ async def sync_repository_issues(repo_id: uuid.UUID, owner: str, name: str, pat:
                 )
             except Exception as triage_err:
                 logger.error(
-                    "Error triaging issue %s/%s#%s: %s",
+                    "Error triaging issue %s/%s#%s (%s)",
                     owner,
                     name,
                     issue_number,
-                    triage_err,
+                    type(triage_err).__name__,
                 )
 
     except Exception as e:
-        logger.error("Error syncing repository %s/%s: %s", owner, name, e)
+        logger.error("Error syncing repository %s/%s (%s)", owner, name, type(e).__name__)
     finally:
         await client.close()

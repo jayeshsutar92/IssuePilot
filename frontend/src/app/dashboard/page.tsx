@@ -356,7 +356,7 @@ ${response}`;
           <div className="flex items-center space-x-3 text-xs text-slate-500 dark:text-zinc-500 font-mono">
             <ThemeToggle />
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span>API Online: {API_HOST}</span>
+            <span>API Connected</span>
           </div>
         </header>
 
@@ -497,7 +497,7 @@ ${response}`;
                 <div className="space-y-2">
                   <h3 className="text-xl font-bold text-slate-900 dark:text-white">Connect GitHub Repository</h3>
                   <p className="text-xs text-slate-500 dark:text-zinc-400">
-                    Use a Personal Access Token (PAT) with repo scope to connect repositories. Once linked, IssuePilot will import existing issues and configure triage models.
+                    Use a fine-grained Personal Access Token (PAT) scoped strictly to Issues (Read) to connect repositories. Once linked, IssuePilot will import existing issues and configure triage models.
                   </p>
                 </div>
 
