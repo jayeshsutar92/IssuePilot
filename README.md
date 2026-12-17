@@ -1,229 +1,112 @@
-# IssuePilot: AI-Powered GitHub Issue Triage Assistant ✈️
+# IssuePilot
 
-IssuePilot is a full-stack, AI-powered GitHub Issue Triage Assistant designed specifically for open-source maintainers. Built as a capstone project for the **Google × Kaggle AI Agents** program, it streamlines repository management by automatically prioritizing incoming issues, detecting duplicate submissions, identifying missing diagnostic details, and recommending relevant tags for human review.
+**Autonomous GitHub issue triage powered by a parallel multi-agent workflow.**  
+Built with FastAPI, Next.js, PostgreSQL, Google ADK, and Gemini 2.5 Flash to turn raw incoming GitHub issues into prioritized, deduplicated, maintainer-ready triage cards.
 
----
-
-## 🌐 Live Demo
-
-- **Frontend**: https://issue-pilot-psi.vercel.app
-- **Backend**: https://issuepilot.onrender.com
+- **Live Frontend (Vercel):** https://issue-pilot-psi.vercel.app
+- **Live Backend (Render):** https://issuepilot.onrender.com
 
 ---
 
-## 🚀 Features
+## 1. The "Why"
 
-- **AI-Powered Priority Queue**: Dynamically assesses issue severity to assign priority tags (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
-- **Smart Duplicate Detection**: Semantic issue search across active repository issues to detect duplicate bug reports or feature requests.
-- **Completeness Auditing**: Inspects issue bodies to highlight missing elements (e.g., reproduction steps, logs, platform versions) and flags what developers need.
-- **Label Predictor**: Recommends standard GitHub-style tags (e.g., `bug`, `feature request`, `documentation`).
-- **Comprehensive Reasoning**: Generates cohesive triage rationales explaining the AI's categorization for maintainers.
+Open-source maintainers spend disproportionate engineering time on repetitive first-pass triage rather than shipping fixes:
+- **Duplicate noise:** Users file bug reports without searching closed or open issues first.
+- **Incomplete bug reports:** Vague tickets ("it crashed on my machine") stall back-and-forth without logs, reproduction steps, or environment context.
+- **Slow severity routing:** Critical regressions sit unsorted alongside typos and minor feature requests.
 
----
-
-## 📸 Screenshots
-
-### Dashboard
-![Dashboard Placeholder](1-Dashboard.png)
-
-### Repository Connection
-![Repository Connection Placeholder](4-Details.png)
-
-### Issue Queue
-![Issue Queue Placeholder](6-Issue-queue.png)
-
-### AI Triage Results
-![AI Triage Results Placeholder](7-triage.png)
+IssuePilot automates that first-pass triage loop—both on initial repository sync and in real time via GitHub webhooks—so maintainers open a pre-analyzed queue with severity tiers, duplicate references, missing-context flags, and a draft reply ready to review.
 
 ---
 
-## 🛠️ Tech Stack
+## 2. Requirements Gathering
 
-- **Frontend**: Next.js (App Router, TypeScript, Tailwind CSS)
-- **Backend**: FastAPI (Python 3.11+, SQLModel ORM, Async Client)
-- **Database**: PostgreSQL (Data persistence)
-- **Caching & Memory**: Redis (API response caching, session management)
-- **AI Agent Framework**: Google Agent Development Kit (ADK Workflows API)
-- **Models**: Gemini API (`gemini-2.5-flash` via AI Studio or Vertex AI)
-- **Integrations**: GitHub REST API (Issue sync & webhook receivers)
-- **Environment**: Docker & Docker Compose (Containerization)
+Requirements were scoped directly from the day-to-day maintainer triage workflow and the evaluation criteria of the **Google × Kaggle AI Agents** capstone rather than fabricated user surveys:
+- **Core Capabilities Required:** Repository onboarding via GitHub PAT, automatic historical issue sync, live GitHub `issues` webhook ingestion (`opened` / `edited`), structured triage output (`priority`, `is_duplicate`, `missing_information`, `suggested_labels`, `rationale`, `suggested_maintainer_response`), and a filterable maintainer dashboard.
+- **Operational Constraints:** Sub-second HTTP endpoints (heavy LLM/GitHub work offloaded asynchronously), deterministic JSON outputs safe for relational storage, and offline-capable evaluation datasets so agent quality could be regression-tested without hitting rate limits.
 
 ---
 
-## 📐 Architecture & Workflow
+## 3. Approach & Architectural Decisions
 
-IssuePilot leverages the **Google ADK Workflows API** to orchestrate a multi-agent system. Instead of relying on a single monolithic prompt, the system offloads intensive processing to a parallelized, graph-based DAG orchestrator built with Google ADK 2.0. This parallel agent orchestration allows distinct agents to simultaneously evaluate priority, search for duplicates, and check for missing information before synthesizing a final rationale.
+### Core Stack
+| Layer | Choice | Role in IssuePilot |
+| :--- | :--- | :--- |
+| **Frontend** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4 | Landing page (`/`) and interactive triage dashboard (`/dashboard`) with `next-themes` light/dark support |
+| **Backend** | FastAPI, SQLModel / SQLAlchemy, HTTPX | Async REST API (`/api/repos`, `/api/issues`, `/api/webhooks`), background task dispatch, GitHub REST integration |
+| **Database & Infra** | PostgreSQL 15, Redis 7, Docker Compose | Relational persistence (`repositories`, `issue_triages`), containerized local stack (`REDIS_URL` provisioned for caching/extension) |
+| **AI Orchestration** | Google ADK (`Workflow`, `LlmAgent`, `JoinNode`), Gemini 2.5 Flash | Parallel DAG workflow with Pydantic output schemas (`DuplicateCheckResult`, `MissingInfoResult`, `LabelPriorityResult`, `IssueTriageResult`) |
 
+### Multi-Agent Execution Flow
 ```text
-                  ┌───────────────────────┐
-                  │      START Node       │
-                  └───────────┬───────────┘
-                              │
-                              ▼
-                  ┌───────────────────────┐
-                  │ Initialize State Node │
-                  └───────────┬───────────┘
-                              │
-            ┌─────────────────┼─────────────────┐
-            ▼                 ▼                 ▼
-     ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
-     │  Duplicate   │  │ Missing Info │  │ Label/Priority│
-     │  Detector    │  │   Checker    │  │  Predictor   │
-     └──────┬───────┘  └──────┬───────┘  └──────┬───────┘
-            │                 │                 │
-            └─────────────────┼─────────────────┘
-                              │
-                              ▼
-                  ┌───────────────────────┐
-                  │   JoinNode Merging    │
-                  └───────────┬───────────┘
-                              │
-                              ▼
-                  ┌───────────────────────┐
-                  │ Format Triage Summary │
-                  └───────────────────────┘
+START ─▶ initialize_state ─┬─▶ duplicate_detector (tool: github_search_issues) ─┬─▶ merge_analysis ─▶ format_triage_summary
+                           ├─▶ missing_info_checker                              │
+                           └─▶ label_priority_predictor                          │
 ```
 
----
-
-## 🧠 AI Agent Concepts Used
-
-This project demonstrates several advanced agentic patterns:
-- **Multi-agent workflow**: Dividing the complex task of issue triage into specialized sub-agents.
-- **Context engineering**: Providing agents with precise repository state and isolated execution graphs.
-- **Tool use (GitHub REST API)**: Enabling the duplicate detector agent to actively search repository history for similar issues.
-- **Parallel agent execution**: Running independent tasks (duplicate checking, missing info checking, priority prediction) concurrently for faster inference.
-- **Google ADK Workflows**: Utilizing a structured graph-based state machine for reliable and observable agent orchestration.
-- **Gemini 2.5 Flash**: Using the latest high-speed multimodal models for rapid, cost-effective reasoning.
+### Key Technical Decisions & Trade-Offs
+- **Parallel DAG vs. Monolithic Prompt (`backend/app/agent/agent.py`, `nodes.py`):** Splitting triage into three concurrent `LlmAgent` nodes joined by `JoinNode` reduces latency and prevents tool-calling overhead from degrading priority/label classification. Trade-off: slightly higher orchestration boilerplate in `format_triage_summary` to merge outputs cleanly.
+- **Strict Pydantic Schemas (`backend/app/agent/schemas.py`):** Every agent node outputs a validated Pydantic model (`PriorityEnum`, structured lists, rationale). Trade-off: slightly stricter prompt constraints in exchange for zero unparseable JSON in PostgreSQL.
+- **FastAPI `BackgroundTasks` vs. Separate Worker Queue (`backend/app/routers/issues.py`, `webhooks.py`):** Using FastAPI's built-in `BackgroundTasks` kept deployment lean for single-container hosting (Render + Docker Compose) while avoiding blocking HTTP responses during LLM calls. Trade-off: long-running triage tasks share the API process lifecycle; Redis (`redis:7-alpine`) is provisioned in `docker-compose.yml` and `backend/app/config.py` (`REDIS_URL`) as the natural upgrade path for distributed workers or response caching.
+- **Token-Truncated Tool Grounding (`backend/app/agent/tools.py`):** `github_search_issues` truncates issue bodies to 300 characters (`body_snippet`) and falls back to deterministic mock results when `GITHUB_PAT` is absent, keeping token usage predictable and local ADK evaluations reproducible.
+- **Direct Client-Side Polling vs. WebSockets (`frontend/src/app/dashboard/page.tsx`):** Manual triage triggers poll with a short timeout and `Cache-Control: no-store` backend headers rather than maintaining persistent WebSocket connections, minimizing deployment complexity across Vercel and Render.
 
 ---
 
-## 📦 Setup & Installation
+## 4. Challenges Solved
 
-Follow these steps to run the IssuePilot platform on your machine.
-
-### Prerequisites
-- [Git](https://git-scm.com/)
-- [Docker & Docker Compose](https://www.docker.com/)
-
----
-
-### Step 1: Clone the Repository
-```bash
-git clone https://github.com/jayeshsutar92/IssuePilot.git
-cd IssuePilot
-```
+- **Background DB Session Isolation (`backend/app/services/triage.py`):** FastAPI request-scoped `Session` dependencies close as soon as an HTTP response returns, which breaks async `BackgroundTasks`. Resolved by opening an independent `with Session(engine) as db_session:` inside `run_issue_triage`.
+- **Cross-Issue Context Bleeding in ADK (`backend/app/services/triage.py`):** Reusing session identifiers inside `InMemoryRunner` risked leaking prior issue state across triage runs. Resolved by generating an isolated per-run user/session key (`f"issue_{issue_number}_{uuid.uuid4().hex[:6]}"`) for every execution.
+- **UUID JSON Serialization Crash in Production (`backend/app/routers/issues.py`):** Returning raw SQLModel `.dict()` payloads inside `JSONResponse` triggered `TypeError: Object of type UUID is not JSON serializable` on `/api/issues`. Resolved by wrapping serialized payloads with FastAPI's `jsonable_encoder(...)` while keeping `Cache-Control: no-store` headers intact.
+- **Stale Cached Triage Responses & Missing Priority Badges (`backend/app/routers/issues.py`):** Browser/proxy caching caused freshly triaged issues to return `priority: null` on the live Vercel frontend. Resolved by enforcing `Cache-Control: no-store` on both `GET /api/issues` and `GET /api/issues/{issue_id}`.
+- **Vercel-to-Render URL Resolution & CORS (`frontend/src/app/dashboard/page.tsx`, `backend/app/main.py`):** Production frontend builds fell back to `http://localhost:8000` when `NEXT_PUBLIC_API_URL` was unset. Resolved by adding a `NODE_ENV === "production"` fallback to `https://issuepilot.onrender.com` alongside FastAPI `CORSMiddleware`.
+- **Hidden Non-ASCII Characters in GitHub PATs (`backend/app/services/github.py`):** Pasted tokens containing invisible Unicode characters caused cryptic `httpx` header encoding failures. Resolved by stripping and validating `.isascii()` in `GitHubClient.__init__` with an explicit `ValueError` message.
 
 ---
 
-### Step 2: Configure Environment Variables (Add Your API Keys)
-Create a `.env` file in the root directory:
+## 5. Feedback & Iteration Loop
 
-```bash
-touch .env
-```
-
-Open `.env` and add your credentials:
-```env
-# GitHub Personal Access Token (PAT)
-# Retrieve from: GitHub -> Settings -> Developer Settings -> Personal Access Tokens (classic)
-# Requires 'repo' scope permissions.
-GITHUB_PAT=your_github_personal_access_token_here
-
-# Gemini API Key (AI Studio)
-# Retrieve from: https://aistudio.google.com/
-# Alternatively, if running on Google Cloud, ADK will automatically use Application Default Credentials (ADC).
-GEMINI_API_KEY=your_gemini_api_key_here
-```
-
-> [!WARNING]
-> **Keep your keys secure!** The `.env` file is excluded from Git tracking via `.gitignore` and `.ignore`. Never commit your real API keys to a public repository.
+Iteration was driven by structured ADK evaluations and end-to-end live deployment testing (Vercel + Render + real GitHub repositories):
+1. **Automated Eval Harness (`backend/tests/eval/datasets/issues_eval.json`, `eval_config.yaml`):** Built repeatable test cases covering duplicate matching (`#105` vs `#42`), vague crash reports lacking diagnostic context (`#106`), and well-formed critical security bugs (`#107`), scored by an LLM-as-judge rubric.
+2. **Production Serialization & Caching Fixes:** Live deployment testing surfaced the `UUID` serialization error, `JSONResponse` import omission, and stale browser cache behavior hiding priority badges—all fixed and verified against the deployed endpoints.
+3. **Maintainer UX Refinements (`frontend/src/app/dashboard/page.tsx`):** Added a one-click **"Copy Summary"** button (formatted with priority, duplicate status, missing fields, reasoning, and maintainer draft response) plus dark/light theme toggling (`ThemeToggle.tsx`) to make the triage output immediately actionable inside GitHub.
+4. **Prioritized Roadmap:** Next iterations focus on GitHub OAuth (replacing manual PAT entry), automated GitHub label/comment write-back, and moving background triage jobs onto a dedicated Redis-backed worker queue.
 
 ---
 
-### Step 3: Run the Application (Docker Compose)
-Build and run the entire stack with a single command:
+## Quick Setup
 
+### Option A: Docker Compose (Recommended)
+Create a root `.env` file with `GITHUB_PAT=...` and `GEMINI_API_KEY=...`, then run:
 ```bash
 docker compose up --build
 ```
+- Frontend: `http://localhost:3000`
+- Backend API & Swagger Docs: `http://localhost:8000/docs`
 
-This starts four services:
-1. **Frontend**: Next.js dashboard at `http://localhost:3000`
-2. **Backend**: FastAPI server at `http://localhost:8000`
-3. **Database**: PostgreSQL on port `5432`
-4. **Cache**: Redis on port `6379`
-
-Once running, navigate to `http://localhost:3000` in your web browser.
-
----
-
-## 🧪 Local Development (Manual Setup)
-
-If you wish to run the backend and frontend services locally outside of Docker containers:
-
-### 1. Database & Cache Services
-Spin up only the database and Redis services:
-```bash
-docker compose up -d db redis
-```
-
-### 2. Backend Setup
-1. Navigate to the `backend` folder:
+### Option B: Local Manual Setup
+1. **Start PostgreSQL & Redis:**
+   ```bash
+   docker compose up -d db redis
+   ```
+2. **Run Backend (`backend/`):**
    ```bash
    cd backend
-   ```
-2. Install Python dependencies using `uv` (Astral's fast packaging tool):
-   ```bash
    uv sync --all-extras
-   ```
-3. Activate the virtual environment:
-   - **Windows PowerShell**: `.venv\Scripts\Activate.ps1`
-   - **Linux/macOS**: `source .venv/bin/activate`
-4. Run the FastAPI development server:
-   ```bash
    uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
    ```
-
-### 3. Frontend Setup
-1. In a new terminal window, navigate to the `frontend` folder:
+3. **Run Frontend (`frontend/`):**
    ```bash
    cd frontend
-   ```
-2. Install Node packages:
-   ```bash
    npm install
-   ```
-3. Run the Next.js development server:
-   ```bash
    npm run dev
    ```
-4. Open `http://localhost:3000` to access the application.
-
----
-
-## 📊 Evaluation & Testing
-
-The triage agent is evaluated locally using the Google ADK Evaluation harness:
-
-1. Navigate to the `backend` folder and activate the virtual environment.
-2. Run the evaluation dataset to check triage classification accuracy:
+4. **Run Agent Evaluation (`backend/`):**
    ```bash
    agents-cli eval run --dataset tests/eval/datasets/issues_eval.json
    ```
-The evaluation report will be compiled under `backend/artifacts/grade_results/` showing performance scores.
 
 ---
 
-## 🚀 Future Improvements
-
-- **GitHub OAuth**: Allow users to log in directly via GitHub instead of manually providing Personal Access Tokens.
-- **Automatic GitHub write-back**: Directly apply AI-suggested labels and post maintainer responses to the actual GitHub repository.
-- **Pull Request triage**: Expand the workflow to analyze, categorize, and review incoming PRs.
-- **Long-term memory**: Enable agents to learn repository-specific resolution patterns over time.
-- **Evaluation dashboard**: Build a visual UI for the ADK Evaluation harness to monitor triage accuracy metrics continuously.
-
----
-
-## 📄 License
-This project is licensed under the Apache-2.0 License. See the LICENSE details.
+## License
+Apache-2.0
