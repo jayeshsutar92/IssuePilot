@@ -1,11 +1,16 @@
 import json
+import logging
+
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import settings
 from app.database import create_db_and_tables
 from app.routers import issues, repos, webhooks
+
+logger = logging.getLogger(__name__)
 
 
 class _PayloadTooLargeError(Exception):
@@ -79,6 +84,16 @@ app = FastAPI(
     description="Backend API for IssuePilot - AI-powered GitHub Issue Triage Platform",
     version="1.0.0",
 )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Log unhandled errors server-side and return a standardized generic 500 JSON body."""
+    logger.exception("Unhandled exception during %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error."},
+    )
 
 
 @app.middleware("http")

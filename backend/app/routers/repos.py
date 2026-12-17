@@ -100,8 +100,14 @@ async def connect_repository(
         db.commit()
         db.refresh(existing_repo)
 
-        # Trigger background sync
-        background_tasks.add_task(sync_repository_issues, db, existing_repo, request.pat)
+        # Trigger background sync with primitive args so sync opens an isolated DB session
+        background_tasks.add_task(
+            sync_repository_issues,
+            existing_repo.id,
+            existing_repo.owner,
+            existing_repo.name,
+            request.pat,
+        )
         return existing_repo
 
     # 3. Create repository record
@@ -115,8 +121,14 @@ async def connect_repository(
     db.commit()
     db.refresh(new_repo)
 
-    # 4. Trigger initial background synchronization
-    background_tasks.add_task(sync_repository_issues, db, new_repo, request.pat)
+    # 4. Trigger initial background synchronization with isolated DB session
+    background_tasks.add_task(
+        sync_repository_issues,
+        new_repo.id,
+        new_repo.owner,
+        new_repo.name,
+        request.pat,
+    )
 
     return new_repo
 

@@ -1,4 +1,6 @@
 import os
+from urllib.parse import urlparse
+
 from dotenv import load_dotenv
 
 # Load env variables from .env if present
@@ -15,8 +17,29 @@ def _parse_allowed_origins(raw: str) -> list[str]:
     return origins
 
 
+def validate_production_database_url(db_url: str, is_production: bool) -> None:
+    """Fail fast in production when DATABASE_URL is missing or uses default placeholder credentials."""
+    if not is_production:
+        return
+    if not db_url:
+        raise RuntimeError("DATABASE_URL must be configured in production mode.")
+    parsed = urlparse(db_url)
+    placeholder_passwords = {"", "password", "your_password", "changeme"}
+    if parsed.password is None or parsed.password in placeholder_passwords:
+        raise RuntimeError(
+            "DATABASE_URL must configure non-default database credentials in production mode."
+        )
+
+
 class Settings:
-    DATABASE_URL: str = os.getenv("DATABASE_URL", "postgresql://postgres:password@localhost:5432/issuepilot")
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development").strip().lower()
+    IS_PRODUCTION: bool = ENVIRONMENT in {"prod", "production"} or bool(os.getenv("RENDER"))
+    SQL_ECHO: bool = os.getenv("SQL_ECHO", "false").strip().lower() in {"1", "true", "yes", "on"}
+    DATABASE_URL: str = (
+        os.getenv("DATABASE_URL", "").strip()
+        if IS_PRODUCTION
+        else os.getenv("DATABASE_URL", "postgresql://localhost:5432/issuepilot").strip()
+    )
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     GITHUB_PAT: str = os.getenv("GITHUB_PAT", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")

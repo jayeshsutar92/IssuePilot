@@ -6,6 +6,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlmodel import Session
 
+from app.agent.schemas import PriorityEnum
 from app.config import settings
 from app.database import get_session
 from app.models import IssueTriage, Repository
@@ -22,7 +23,7 @@ router = APIRouter(
 @router.get("", response_model=List[IssueTriage])
 async def list_issues(
     repo_id: Optional[uuid.UUID] = None,
-    priority: Optional[str] = None,
+    priority: Optional[PriorityEnum] = None,
     is_duplicate: Optional[bool] = None,
     db: Session = Depends(get_session),
 ):
@@ -33,7 +34,7 @@ async def list_issues(
             raise HTTPException(status_code=404, detail="Repository not found")
         query = query.filter(IssueTriage.repo_id == repo_id)
     if priority:
-        query = query.filter(IssueTriage.priority == priority)
+        query = query.filter(IssueTriage.priority == priority.value)
     if is_duplicate is not None:
         query = query.filter(IssueTriage.is_duplicate == is_duplicate)
 

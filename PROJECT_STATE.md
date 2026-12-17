@@ -7,7 +7,7 @@
 
 ## 1. Project Snapshot
 - **Project:** IssuePilot — AI-powered GitHub Issue Triage Assistant
-- **Current Status:** Working full-stack MVP deployed in production with multi-agent triage, GitHub sync/webhook ingestion, interactive dashboard, and hardened perimeter security (`H-1` through `H-5` resolved); medium-severity improvements and expanded unit tests remain pending.
+- **Current Status:** Working full-stack MVP deployed in production with multi-agent triage, GitHub sync/webhook ingestion, interactive dashboard, and all High (`H-1`–`H-5`) & Medium (`M-1`–`M-4`) security audit vulnerabilities resolved; low-severity hardening, frontend auth pairing, and expanded unit tests remain pending.
 - **Live Deployment Targets:**
   - **Frontend (Vercel):** `https://issue-pilot-psi.vercel.app`
   - **Backend (Render):** `https://issuepilot.onrender.com`
@@ -43,18 +43,20 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - [x] **Containerization, Docs & Agent Tooling:** `docker-compose.yml`, Dockerfiles, ADK eval dataset (`backend/tests/eval/datasets/issues_eval.json`), `README.md`, `AGENTS.md`, and `skills/*.md`.
 
 - [x] **Perimeter & Security Hardening (`H-1`–`H-5`):** Fail-closed `API_ACCESS_KEY` auth (`Authorization: Bearer` / `X-API-Key`) on `/api/repos` and `/api/issues` (`security.py`), mandatory `X-Hub-Signature-256` HMAC-SHA256 verification (`webhooks.py`), explicit `ALLOWED_ORIGINS` CORS + security headers (`main.py`, `frontend/next.config.ts`), 1 MB ASGI `MaxBodySizeMiddleware` + Redis sliding-window rate limiting, and strict `ConnectRepoRequest` validation + sanitized error handling (`repos.py`).
+- [x] **Application & DB Hardening (`M-1`–`M-4`):** XML delimiter prompt-injection guardrails across ADK agents (`nodes.py`), isolated `Session(engine)` in `sync_repository_issues` (`sync.py`, `repos.py`), strict `uuid.UUID` / `PriorityEnum` / Pydantic webhook validation + global `@app.exception_handler(Exception)` (`issues.py`, `webhooks.py`, `main.py`), and `SQL_ECHO=false` + production `DATABASE_URL` credential validation + parameterized `${POSTGRES_PASSWORD}` in `docker-compose.yml` (`config.py`, `database.py`).
 
 ### Pending / Not Yet Implemented
-- [ ] **Per-User OAuth / Multi-Tenant Ownership:** Currently uses shared `API_ACCESS_KEY` bearer/API-key auth; frontend UI (`dashboard/page.tsx`) must be paired to supply the auth header (e.g., via Next.js server proxy or auth flow) when `API_ACCESS_KEY` is enforced on Render.
-- [ ] **Sync Background Session Isolation:** `routers/repos.py` still passes request-scoped `db` to `sync_repository_issues` in `BackgroundTasks` (should open an isolated `Session(engine)` like `triage.py`).
-- [ ] **Prompt Framing, SQL `echo=False` & Unit Tests:** ADK delimiter framing (`nodes.py`), disabling `echo=True` (`database.py`), and replacing `backend/tests/unit/test_dummy.py` with real backend/security tests remain pending.
+- [ ] **Per-User OAuth / Frontend Auth Pairing:** Currently uses shared `API_ACCESS_KEY` bearer/API-key auth; frontend UI (`dashboard/page.tsx`) must be paired to supply the auth header (e.g., via Next.js server proxy or auth flow) when `API_ACCESS_KEY` is enforced on Render.
+- [ ] **Low-Severity Hardening & Unit Tests (`L-1`–`L-4`):** Explicit `GEMINI_API_KEY` vs `GOOGLE_API_KEY` precedence logging, replacing bare `print()` calls in `github.py`/`sync.py`, manual triage error state persistence, `npm ci` in `frontend/Dockerfile`, and replacing `backend/tests/unit/test_dummy.py` with real backend/security tests remain pending.
 
 ---
 
 ## 4. Critical System Parameters & Environment Notes
 *(Names only — never store or log secret values in docs or code.)*
 - **Backend Env Vars (`backend/app/config.py`, `agent/agent.py`, `agent_runtime_app.py`):**
-  - `DATABASE_URL` (PostgreSQL connection string)
+  - `DATABASE_URL` (PostgreSQL connection string; fail-fast error in production if missing or using placeholder passwords)
+  - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (parameterized in `docker-compose.yml`)
+  - `ENVIRONMENT` (`development` by default; `production`/`prod` or Render `RENDER` enables production checks) and `SQL_ECHO` (`false` by default)
   - `REDIS_URL` (Redis connection string)
   - `GITHUB_PAT` (GitHub Personal Access Token; also accepted per-request in `/api/repos/connect`)
   - `GEMINI_API_KEY` / `GOOGLE_API_KEY`
@@ -78,12 +80,11 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 ---
 
 ## 5. Known Issues, Constraints & Next Steps
-- **Known Gaps:** Shared `API_ACCESS_KEY` auth needs frontend pairing (or GitHub OAuth multi-tenancy), `sync_repository_issues` still receives request-scoped `db`, ADK prompts lack explicit delimiter tags for untrusted issue text, and `database.py` still logs SQL (`echo=True`).
+- **Known Gaps:** Shared `API_ACCESS_KEY` auth needs frontend pairing (or GitHub OAuth multi-tenancy), low-severity items (`L-1`–`L-4`) remain open, and `test_dummy.py` is still a placeholder.
 - **Quota & Cost Constraints:** Gemini API calls (`gemini-2.5-flash`) are subject to rate limits (`429 RESOURCE_EXHAUSTED`) and token costs; `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
 - **Prioritized Next Steps:**
   1. Pair frontend `/dashboard` API calls with `API_ACCESS_KEY` via Next.js server routes/API proxy or implement GitHub OAuth per-user scoping.
-  2. Refactor `sync_repository_issues` (`services/sync.py` / `routers/repos.py`) to open its own `Session(engine)`.
-  3. Add prompt-injection delimiters in `agent/nodes.py`, turn off `echo=True` in `database.py`, and replace `test_dummy.py` with comprehensive unit/security tests.
+  2. Address remaining low-severity items (`L-1`–`L-4`, including `print()` replacement and `frontend/Dockerfile` `npm ci`) and replace `test_dummy.py` with comprehensive unit/security tests.
 
 ---
 

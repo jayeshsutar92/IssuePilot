@@ -2,8 +2,10 @@ import datetime
 import hashlib
 import hmac
 import json
+from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlmodel import Session
 
 from app.config import settings
@@ -13,6 +15,30 @@ from app.security import enforce_rate_limit
 from app.services.triage import run_issue_triage
 
 router = APIRouter(prefix="/api/webhooks", tags=["Webhooks"])
+
+
+class WebhookRepoPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int = Field(ge=1)
+
+
+class WebhookIssuePayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    number: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=1000)
+    body: Optional[str] = ""
+    state: str = Field(default="open", max_length=50)
+    created_at: Optional[str] = None
+
+
+class WebhookPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    action: Optional[str] = None
+    repository: Optional[WebhookRepoPayload] = None
+    issue: Optional[WebhookIssuePayload] = None
 
 
 def _verify_github_signature(raw_body: bytes, signature_header: str | None, secret: str) -> bool:
@@ -46,25 +72,28 @@ async def github_webhook_receiver(
         raise HTTPException(status_code=401, detail="Missing or invalid webhook signature.")
 
     try:
-        payload = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        raw_payload = json.loads(raw_body.decode("utf-8"))
+        webhook_data = WebhookPayload.model_validate(raw_payload)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValidationError):
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="Invalid JSON payload")
-
-    repo_data = payload.get("repository")
-    github_repo_id = repo_data.get("id") if isinstance(repo_data, dict) else None
+    github_repo_id = webhook_data.repository.id if webhook_data.repository else None
 
     repo = None
     if github_repo_id is not None:
-        repo = db.query(Repository).filter(
-            Repository.github_id == github_repo_id,
-            Repository.is_active == True,
-        ).first()
+        repo = (
+            db.query(Repository)
+            .filter(
+                Repository.github_id == github_repo_id,
+                Repository.is_active == True,
+            )
+            .first()
+        )
 
     # Require per-repo webhook_secret or configured GITHUB_WEBHOOK_SECRET; fail closed
-    webhook_secret = (repo.webhook_secret if repo and repo.webhook_secret else settings.GITHUB_WEBHOOK_SECRET)
+    webhook_secret = (
+        repo.webhook_secret if repo and repo.webhook_secret else settings.GITHUB_WEBHOOK_SECRET
+    )
     if not webhook_secret:
         raise HTTPException(status_code=403, detail="Webhook signature verification is not configured.")
 
@@ -83,34 +112,39 @@ async def github_webhook_receiver(
     if x_github_event != "issues":
         return {"status": "ignored", "reason": f"Event type '{x_github_event}' is not triaged"}
 
-    action = payload.get("action")
+    action = webhook_data.action
     # Triage issues when opened or edited
     if action not in ["opened", "edited"]:
         return {"status": "ignored", "reason": f"Action '{action}' is not triaged"}
 
-    issue_data = payload.get("issue")
-    if not isinstance(issue_data, dict) or not isinstance(repo_data, dict):
+    if not webhook_data.issue or not webhook_data.repository:
         raise HTTPException(status_code=400, detail="Missing issue or repository details in payload")
 
     if not repo:
         return {"status": "ignored", "reason": "Repository is not registered or active in IssuePilot"}
 
-    issue_number = issue_data.get("number")
-    title = issue_data.get("title")
-    body = issue_data.get("body") or ""
-    state = issue_data.get("state", "open")
-    created_at_str = issue_data.get("created_at")
+    issue_number = webhook_data.issue.number
+    title = webhook_data.issue.title
+    body = webhook_data.issue.body or ""
+    state = webhook_data.issue.state or "open"
+    created_at_str = webhook_data.issue.created_at
 
     try:
-        github_created_at = datetime.datetime.fromisoformat(created_at_str.replace("Z", "+00:00"))
+        github_created_at = datetime.datetime.fromisoformat(
+            (created_at_str or "").replace("Z", "+00:00")
+        )
     except Exception:
         github_created_at = datetime.datetime.utcnow()
 
     # Create or update database record
-    db_issue = db.query(IssueTriage).filter(
-        IssueTriage.repo_id == repo.id,
-        IssueTriage.issue_number == issue_number,
-    ).first()
+    db_issue = (
+        db.query(IssueTriage)
+        .filter(
+            IssueTriage.repo_id == repo.id,
+            IssueTriage.issue_number == issue_number,
+        )
+        .first()
+    )
 
     if not db_issue:
         db_issue = IssueTriage(
