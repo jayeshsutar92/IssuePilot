@@ -1,0 +1,92 @@
+# PROJECT_STATE — IssuePilot
+
+> **Living Execution Tracker & Agent Quick-Orientation Snapshot**  
+> Read this file first before scanning the repository. Update it whenever a major milestone, architectural change, or deployment fix is completed.
+
+---
+
+## 1. Project Snapshot
+- **Project:** IssuePilot — AI-powered GitHub Issue Triage Assistant
+- **Current Status:** Working full-stack MVP deployed in production with multi-agent triage, GitHub sync/webhook ingestion, interactive dashboard, and hardened perimeter security (`H-1` through `H-5` resolved); medium-severity improvements and expanded unit tests remain pending.
+- **Live Deployment Targets:**
+  - **Frontend (Vercel):** `https://issue-pilot-psi.vercel.app`
+  - **Backend (Render):** `https://issuepilot.onrender.com`
+
+---
+
+## 2. Tech Stack & Core Architecture
+- **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, `next-themes` (`frontend/src/app/page.tsx`, `frontend/src/app/dashboard/page.tsx`)
+- **Backend:** FastAPI, SQLModel / SQLAlchemy, HTTPX (`backend/app/main.py`, `routers/`, `services/`)
+- **Data & Infra:** PostgreSQL 15 (`repositories`, `issue_triages` in `backend/app/models.py`), Redis 7 (provisioned in `docker-compose.yml` & `config.py`), Docker & Docker Compose
+- **AI & External APIs:** Google ADK (`Workflow`, `LlmAgent`, `JoinNode`, `InMemoryRunner`), Gemini 2.5 Flash (`gemini-2.5-flash`), GitHub REST API
+
+**High-Level Data Flow:**
+```text
+GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/connect)
+  -> FastAPI Router (validates request, persists initial row, dispatches BackgroundTasks)
+  -> Background Triage Service (opens isolated Session(engine), creates unique ADK session ID)
+  -> Google ADK Parallel DAG (initialize_state -> [duplicate_detector + missing_info_checker + label_priority_predictor] -> merge_analysis -> format_triage_summary)
+  -> PostgreSQL (repositories, issue_triages)
+  -> FastAPI JSON API (jsonable_encoder + Cache-Control: no-store)
+  -> Next.js Dashboard UI (KPI stats, filtered issue queue, priority badges, Copy Summary)
+```
+
+---
+
+## 3. Completed Milestones & Checklist
+### Verified & Implemented
+- [x] **Core Backend & Persistence:** FastAPI app (`main.py`), PostgreSQL/SQLModel tables (`Repository`, `IssueTriage` in `models.py`), and REST routers (`/api/repos`, `/api/issues`, `/api/webhooks`).
+- [x] **GitHub REST & Webhook Pipeline:** `GitHubClient` (`services/github.py`) with PAT trimming + `.isascii()` validation, PR filtering, initial repo sync (`services/sync.py`), and `issues` (`opened`/`edited`) webhook handling (`routers/webhooks.py`).
+- [x] **Parallel ADK Triage Workflow:** 3-way parallel `LlmAgent` DAG (`agent/agent.py`, `nodes.py`) with Pydantic output schemas (`schemas.py`), token-bounded `github_search_issues` tool (`tools.py`), and offline mock fallback when `GITHUB_PAT` is absent.
+- [x] **Background & Serialization Stability:** Isolated DB session (`Session(engine)`) and unique per-run ADK user/session IDs in `services/triage.py`; `jsonable_encoder` in `JSONResponse` (`routers/issues.py`) fixing `UUID` serialization errors; `Cache-Control: no-store` fixing stale `priority: null` responses.
+- [x] **Frontend Dashboard & Live Routing:** Landing page (`/`), tabbed dashboard (`/dashboard`) with priority filtering, severity badges, one-click `"Copy Summary"`, dark/light mode (`ThemeToggle.tsx`), and `NEXT_PUBLIC_API_URL` resolution with Render production fallback.
+- [x] **Containerization, Docs & Agent Tooling:** `docker-compose.yml`, Dockerfiles, ADK eval dataset (`backend/tests/eval/datasets/issues_eval.json`), `README.md`, `AGENTS.md`, and `skills/*.md`.
+
+- [x] **Perimeter & Security Hardening (`H-1`–`H-5`):** Fail-closed `API_ACCESS_KEY` auth (`Authorization: Bearer` / `X-API-Key`) on `/api/repos` and `/api/issues` (`security.py`), mandatory `X-Hub-Signature-256` HMAC-SHA256 verification (`webhooks.py`), explicit `ALLOWED_ORIGINS` CORS + security headers (`main.py`, `frontend/next.config.ts`), 1 MB ASGI `MaxBodySizeMiddleware` + Redis sliding-window rate limiting, and strict `ConnectRepoRequest` validation + sanitized error handling (`repos.py`).
+
+### Pending / Not Yet Implemented
+- [ ] **Per-User OAuth / Multi-Tenant Ownership:** Currently uses shared `API_ACCESS_KEY` bearer/API-key auth; frontend UI (`dashboard/page.tsx`) must be paired to supply the auth header (e.g., via Next.js server proxy or auth flow) when `API_ACCESS_KEY` is enforced on Render.
+- [ ] **Sync Background Session Isolation:** `routers/repos.py` still passes request-scoped `db` to `sync_repository_issues` in `BackgroundTasks` (should open an isolated `Session(engine)` like `triage.py`).
+- [ ] **Prompt Framing, SQL `echo=False` & Unit Tests:** ADK delimiter framing (`nodes.py`), disabling `echo=True` (`database.py`), and replacing `backend/tests/unit/test_dummy.py` with real backend/security tests remain pending.
+
+---
+
+## 4. Critical System Parameters & Environment Notes
+*(Names only — never store or log secret values in docs or code.)*
+- **Backend Env Vars (`backend/app/config.py`, `agent/agent.py`, `agent_runtime_app.py`):**
+  - `DATABASE_URL` (PostgreSQL connection string)
+  - `REDIS_URL` (Redis connection string)
+  - `GITHUB_PAT` (GitHub Personal Access Token; also accepted per-request in `/api/repos/connect`)
+  - `GEMINI_API_KEY` / `GOOGLE_API_KEY`
+  - `API_ACCESS_KEY` (required for `/api/repos` and `/api/issues` via `Authorization: Bearer <token>` or `X-API-Key`; fails closed with `503` if unset)
+  - `GITHUB_WEBHOOK_SECRET` (fallback HMAC-SHA256 secret when `Repository.webhook_secret` is unset; fails closed with `403` if neither is set)
+  - `ALLOWED_ORIGINS` (comma-separated explicit origins; defaults to `http://localhost:3000,https://issue-pilot-psi.vercel.app`)
+  - Optional tuning vars: `MAX_REQUEST_BODY_BYTES` (`1048576`), `RATE_LIMIT_WINDOW_SECONDS` (`60`), `RATE_LIMIT_CONNECT_MAX` (`10`), `RATE_LIMIT_WEBHOOK_MAX` (`60`), `RATE_LIMIT_TRIAGE_MAX` (`20`)
+  - Optional GCP/Vertex vars: `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` (set to `"global"` in Vertex fallback), `LOGS_BUCKET_NAME`
+- **Key Precedence Rule (`backend/app/agent/agent.py`):**
+  - If `GEMINI_API_KEY` is non-empty in `settings`, `agent.py` explicitly overwrites `os.environ["GOOGLE_API_KEY"] = settings.GEMINI_API_KEY` and sets `GOOGLE_GENAI_USE_VERTEXAI="False"`.
+  - If `GEMINI_API_KEY` is unset/empty, it attempts `google.auth.default()` and sets `GOOGLE_GENAI_USE_VERTEXAI="True"` (`GOOGLE_CLOUD_LOCATION="global"`). Always check both `GEMINI_API_KEY` and `GOOGLE_API_KEY` on Render so production does not fall back unexpectedly.
+- **Frontend Env Var (`frontend/src/app/dashboard/page.tsx`, `frontend/Dockerfile`):**
+  - `NEXT_PUBLIC_API_URL` (compiled at build time; defaults to `https://issuepilot.onrender.com` when `NODE_ENV === "production"`, otherwise `http://localhost:8000`).
+- **Mandatory Production Constraints:**
+  - Use `fastapi.encoders.jsonable_encoder` inside manual `JSONResponse` calls containing SQLModel/UUID/datetime objects (`routers/issues.py`).
+  - Keep `Cache-Control: no-store` on issue read endpoints so polling sees updated `priority` and `triaged_at` fields immediately.
+  - Keep isolated `with Session(engine)` DB sessions and unique `InMemoryRunner` session/user IDs in background triage tasks (`services/triage.py`).
+  - Restrict CORS `allow_origins` to explicit frontend origins via `ALLOWED_ORIGINS` in `backend/app/main.py` (never use `*` with `allow_credentials=True`).
+  - Pair the Vercel frontend with `API_ACCESS_KEY` (via a server-side proxy/session flow) before turning on strict enforcement against live UI traffic.
+
+---
+
+## 5. Known Issues, Constraints & Next Steps
+- **Known Gaps:** Shared `API_ACCESS_KEY` auth needs frontend pairing (or GitHub OAuth multi-tenancy), `sync_repository_issues` still receives request-scoped `db`, ADK prompts lack explicit delimiter tags for untrusted issue text, and `database.py` still logs SQL (`echo=True`).
+- **Quota & Cost Constraints:** Gemini API calls (`gemini-2.5-flash`) are subject to rate limits (`429 RESOURCE_EXHAUSTED`) and token costs; `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
+- **Prioritized Next Steps:**
+  1. Pair frontend `/dashboard` API calls with `API_ACCESS_KEY` via Next.js server routes/API proxy or implement GitHub OAuth per-user scoping.
+  2. Refactor `sync_repository_issues` (`services/sync.py` / `routers/repos.py`) to open its own `Session(engine)`.
+  3. Add prompt-injection delimiters in `agent/nodes.py`, turn off `echo=True` in `database.py`, and replace `test_dummy.py` with comprehensive unit/security tests.
+
+---
+
+## 6. Agent Orientation & Maintenance Rule
+- **Read Order:** Every new AI agent session must read `PROJECT_STATE.md` first for rapid orientation, then follow `AGENTS.md` to read `skills/project-standards.md` and all task-relevant files in `skills/` before editing code or running commands.
+- **Maintenance:** Update `PROJECT_STATE.md` whenever a milestone is completed, an architectural boundary or environment variable changes, a production deployment fix lands, or a known gap is resolved. Keep entries factual and concise—do not log speculative claims or secrets.

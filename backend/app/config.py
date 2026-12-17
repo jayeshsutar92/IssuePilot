@@ -4,10 +4,32 @@ from dotenv import load_dotenv
 # Load env variables from .env if present
 load_dotenv()
 
+
+def _parse_allowed_origins(raw: str) -> list[str]:
+    """Parse comma-separated CORS origins, rejecting wildcards for credentialed requests."""
+    origins: list[str] = []
+    for item in raw.split(","):
+        origin = item.strip().rstrip("/")
+        if origin and origin != "*":
+            origins.append(origin)
+    return origins
+
+
 class Settings:
     DATABASE_URL: str = os.getenv("DATABASE_URL", "postgresql://postgres:password@localhost:5432/issuepilot")
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     GITHUB_PAT: str = os.getenv("GITHUB_PAT", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    API_ACCESS_KEY: str = os.getenv("API_ACCESS_KEY", "").strip()
+    GITHUB_WEBHOOK_SECRET: str = os.getenv("GITHUB_WEBHOOK_SECRET", "").strip()
+    ALLOWED_ORIGINS: list[str] = _parse_allowed_origins(
+        os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,https://issue-pilot-psi.vercel.app")
+    )
+    MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(1024 * 1024)))
+    RATE_LIMIT_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
+    RATE_LIMIT_CONNECT_MAX: int = int(os.getenv("RATE_LIMIT_CONNECT_MAX", "10"))
+    RATE_LIMIT_WEBHOOK_MAX: int = int(os.getenv("RATE_LIMIT_WEBHOOK_MAX", "60"))
+    RATE_LIMIT_TRIAGE_MAX: int = int(os.getenv("RATE_LIMIT_TRIAGE_MAX", "20"))
+
 
 settings = Settings()
