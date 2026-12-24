@@ -1,3 +1,4 @@
+import datetime
 import hmac
 import logging
 import math
@@ -5,7 +6,9 @@ import time
 import uuid
 from typing import Optional
 
+import jwt
 import redis.asyncio as aioredis
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import Header, HTTPException, Request, status
 from redis.exceptions import RedisError
 
@@ -14,6 +17,80 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _redis_client: Optional[aioredis.Redis] = None
+_SESSION_JWT_TTL_SECONDS = 60 * 60 * 24 * 7
+
+
+def _get_fernet() -> Fernet:
+    """Return a Fernet instance configured from TOKEN_ENCRYPTION_KEY, failing closed if missing/invalid."""
+    raw_key = settings.TOKEN_ENCRYPTION_KEY
+    if not raw_key:
+        raise RuntimeError("TOKEN_ENCRYPTION_KEY is not configured.")
+    try:
+        return Fernet(raw_key.encode("utf-8"))
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("TOKEN_ENCRYPTION_KEY is not a valid Fernet key.") from exc
+
+
+def encrypt_token(token: str) -> str:
+    """Encrypt a GitHub OAuth access token using symmetric Fernet encryption."""
+    if not token or not token.strip():
+        raise ValueError("Token must not be empty.")
+    return _get_fernet().encrypt(token.strip().encode("utf-8")).decode("utf-8")
+
+
+def decrypt_token(cipher: str) -> str:
+    """Decrypt a stored Fernet-encrypted GitHub OAuth access token."""
+    if not cipher or not cipher.strip():
+        raise ValueError("Encrypted token must not be empty.")
+    try:
+        return _get_fernet().decrypt(cipher.strip().encode("utf-8")).decode("utf-8")
+    except InvalidToken as exc:
+        raise ValueError("Invalid or corrupted encrypted token.") from exc
+
+
+def create_session_jwt(user_id: uuid.UUID) -> str:
+    """Sign an HS256 session JWT containing the authenticated user's UUID."""
+    secret = settings.SESSION_JWT_SECRET
+    if not secret:
+        raise RuntimeError("SESSION_JWT_SECRET is not configured.")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "iat": now,
+        "exp": now + datetime.timedelta(seconds=_SESSION_JWT_TTL_SECONDS),
+    }
+    return jwt.encode(payload, secret, algorithm="HS256")
+
+
+def verify_session_jwt(token: str) -> uuid.UUID:
+    """Verify an HS256 session JWT and return the authenticated user's UUID."""
+    secret = settings.SESSION_JWT_SECRET
+    if not secret:
+        logger.error("SESSION_JWT_SECRET is not configured; denying session verification.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Session authentication is not configured.",
+        )
+    if not token or not token.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        payload = jwt.decode(
+            token.strip(),
+            secret,
+            algorithms=["HS256"],
+            options={"require": ["sub", "exp"]},
+        )
+        return uuid.UUID(str(payload["sub"]))
+    except (jwt.PyJWTError, ValueError, KeyError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 def _get_redis_client() -> Optional[aioredis.Redis]:

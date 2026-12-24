@@ -30,6 +30,21 @@ interface IssueTriage {
   triaged_at: string | null;
 }
 
+function buildIssuesUrl(
+  apiHost: string,
+  repoId: string,
+  priority: string,
+  duplicate: string,
+): string {
+  const params = new URLSearchParams();
+  if (repoId) params.append("repo_id", repoId);
+  if (priority) params.append("priority", priority);
+  if (duplicate === "yes") params.append("is_duplicate", "true");
+  if (duplicate === "no") params.append("is_duplicate", "false");
+  const query = params.toString();
+  return query ? `${apiHost}/api/issues?${query}` : `${apiHost}/api/issues`;
+}
+
 export default function Home() {
   const API_HOST = process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? "https://issuepilot.onrender.com" : "http://localhost:8000");
 
@@ -53,14 +68,14 @@ export default function Home() {
   const [connectSuccess, setConnectSuccess] = useState(false);
 
   // General Loading/Errors
-  const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   const [isLoadingIssues, setIsLoadingIssues] = useState(false);
   const [triageLoadingId, setTriageLoadingId] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedIssueId, setCopiedIssueId] = useState<string | null>(null);
+
+  const copied = Boolean(selectedIssue && copiedIssueId === selectedIssue.id);
 
   // Fetch Connected Repositories
   const fetchRepos = async () => {
-    setIsLoadingRepos(true);
     try {
       const res = await fetch(`${API_HOST}/api/repos`);
       if (res.ok) {
@@ -69,8 +84,6 @@ export default function Home() {
       }
     } catch (err) {
       console.error("Failed to fetch repositories", err);
-    } finally {
-      setIsLoadingRepos(false);
     }
   };
 
@@ -78,18 +91,9 @@ export default function Home() {
   const fetchIssues = async () => {
     setIsLoadingIssues(true);
     try {
-      let url = `${API_HOST}/api/issues`;
-      const params = new URLSearchParams();
-      if (selectedRepoFilter) params.append("repo_id", selectedRepoFilter);
-      if (priorityFilter) params.append("priority", priorityFilter);
-      if (duplicateFilter === "yes") params.append("is_duplicate", "true");
-      if (duplicateFilter === "no") params.append("is_duplicate", "false");
-      
-      if (params.toString()) {
-        url += `?${params.toString()}`;
-      }
-
-      const res = await fetch(url);
+      const res = await fetch(
+        buildIssuesUrl(API_HOST, selectedRepoFilter, priorityFilter, duplicateFilter),
+      );
       if (res.ok) {
         const data = await res.json();
         setIssues(data);
@@ -102,16 +106,68 @@ export default function Home() {
   };
 
   useEffect(() => {
-    fetchRepos();
-  }, []);
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const loadRepos = async () => {
+      try {
+        const res = await fetch(`${API_HOST}/api/repos`, { signal: controller.signal });
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled) {
+            setRepos(data);
+          }
+        }
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === "AbortError")) {
+          console.error("Failed to fetch repositories", err);
+        }
+      }
+    };
+
+    void loadRepos();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [API_HOST]);
 
   useEffect(() => {
-    fetchIssues();
-  }, [selectedRepoFilter, priorityFilter, duplicateFilter]);
+    let cancelled = false;
+    const controller = new AbortController();
 
-  useEffect(() => {
-    setCopied(false);
-  }, [selectedIssue]);
+    const loadIssues = async () => {
+      try {
+        const url = buildIssuesUrl(
+          API_HOST,
+          selectedRepoFilter,
+          priorityFilter,
+          duplicateFilter,
+        );
+        const res = await fetch(url, { signal: controller.signal });
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled) {
+            setIssues(data);
+          }
+        }
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === "AbortError")) {
+          console.error("Failed to fetch issues", err);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingIssues(false);
+        }
+      }
+    };
+
+    void loadIssues();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [API_HOST, selectedRepoFilter, priorityFilter, duplicateFilter]);
 
   // Connect Repo
   const handleConnectRepo = async (e: React.FormEvent) => {
@@ -141,7 +197,7 @@ export default function Home() {
         const errData = await res.json();
         setConnectError(errData.detail || "Connection failed. Please check repository details and PAT.");
       }
-    } catch (err) {
+    } catch {
       setConnectError("Network error. Make sure backend is running.");
     } finally {
       setIsConnecting(false);
@@ -225,9 +281,12 @@ ${rationale}
 --- SUGGESTED MAINTAINER RESPONSE ---
 ${response}`;
 
+    const targetIssueId = selectedIssue.id;
     navigator.clipboard.writeText(summaryText).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setCopiedIssueId(targetIssueId);
+      setTimeout(() => {
+        setCopiedIssueId(prev => (prev === targetIssueId ? null : prev));
+      }, 2000);
     }).catch(err => {
       console.error("Failed to copy text: ", err);
     });
@@ -591,7 +650,10 @@ ${response}`;
                     <span className="text-[10px] uppercase font-bold text-slate-400 dark:text-zinc-500 tracking-wider mb-1">Repository</span>
                     <select
                       value={selectedRepoFilter}
-                      onChange={(e) => setSelectedRepoFilter(e.target.value)}
+                      onChange={(e) => {
+                        setIsLoadingIssues(true);
+                        setSelectedRepoFilter(e.target.value);
+                      }}
                       className="bg-slate-50 dark:bg-[#0B0C10] border border-slate-300 dark:border-zinc-700/60 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-indigo-500 text-slate-700 dark:text-zinc-300"
                     >
                       <option value="">All Connected Repositories</option>
@@ -606,7 +668,10 @@ ${response}`;
                     <span className="text-[10px] uppercase font-bold text-slate-400 dark:text-zinc-500 tracking-wider mb-1">Priority</span>
                     <select
                       value={priorityFilter}
-                      onChange={(e) => setPriorityFilter(e.target.value)}
+                      onChange={(e) => {
+                        setIsLoadingIssues(true);
+                        setPriorityFilter(e.target.value);
+                      }}
                       className="bg-slate-50 dark:bg-[#0B0C10] border border-slate-300 dark:border-zinc-700/60 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-indigo-500 text-slate-700 dark:text-zinc-300"
                     >
                       <option value="">All Priorities</option>
@@ -622,7 +687,10 @@ ${response}`;
                     <span className="text-[10px] uppercase font-bold text-slate-400 dark:text-zinc-500 tracking-wider mb-1">Duplicate Status</span>
                     <select
                       value={duplicateFilter}
-                      onChange={(e) => setDuplicateFilter(e.target.value)}
+                      onChange={(e) => {
+                        setIsLoadingIssues(true);
+                        setDuplicateFilter(e.target.value);
+                      }}
                       className="bg-slate-50 dark:bg-[#0B0C10] border border-slate-300 dark:border-zinc-700/60 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-indigo-500 text-slate-700 dark:text-zinc-300"
                     >
                       <option value="">All Issues</option>
@@ -667,7 +735,10 @@ ${response}`;
                     issues.map(issue => (
                       <div
                         key={issue.id}
-                        onClick={() => setSelectedIssue(issue)}
+                        onClick={() => {
+                          setSelectedIssue(issue);
+                          setCopiedIssueId(null);
+                        }}
                         className={`p-5 rounded-2xl bg-white dark:bg-[#12131C] border transition-all duration-200 cursor-pointer hover:border-indigo-500/50 hover:shadow-lg hover:shadow-indigo-500/[0.02] flex items-start gap-4 ${
                           selectedIssue?.id === issue.id ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/10 shadow-md shadow-indigo-600/[0.02]" : "border-zinc-800/80"
                         }`}
@@ -754,7 +825,10 @@ ${response}`;
                         <div className="flex justify-between items-start">
                           <span className="text-[10px] font-mono font-bold bg-slate-200 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 px-2 py-0.5 rounded">Issue #{selectedIssue.issue_number}</span>
                           <button
-                            onClick={() => setSelectedIssue(null)}
+                            onClick={() => {
+                              setSelectedIssue(null);
+                              setCopiedIssueId(null);
+                            }}
                             className="text-slate-400 dark:text-zinc-500 hover:text-slate-800 dark:hover:text-zinc-300"
                           >
                             <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
