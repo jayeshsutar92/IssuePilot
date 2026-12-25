@@ -49,9 +49,10 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - [x] **GitHub OAuth Migration — Models & Security Utilities:** Added `cryptography` and `PyJWT` (`backend/requirements.txt`, `pyproject.toml`, `uv.lock`), implemented the `User` SQLModel table (`users`) and non-null `Repository.owner_user_id` FK (`backend/app/models.py`), and added Fernet token encryption (`encrypt_token` / `decrypt_token`) and HS256 JWT helpers (`create_session_jwt` / `verify_session_jwt`) in `backend/app/security.py`.
 
 - [x] **GitHub OAuth Migration — Auth Routes & Session Cookies:** Created `backend/app/routers/auth.py` and mounted it in `backend/app/main.py` under `/api/auth` (`GET /github/login` with Redis/signed-cookie CSRF state, `GET /github/callback` exchanging code, encrypting token, upserting `User`, and setting `HttpOnly` JWT cookie, `GET /me` returning safe `AuthUserResponse`, and `POST /logout` clearing the cookie).
+- [x] **Frontend Credentialed Client & Auth Context:** Added `User` interface and auth helpers (`frontend/src/lib/auth.ts`), credentialed `apiFetch` client (`frontend/src/lib/api.ts`) using `NEXT_PUBLIC_API_URL` and `credentials: "include"`, `AuthProvider`/`useAuth` context (`frontend/src/context/AuthContext.tsx`) wrapped in `frontend/src/app/layout.tsx`, and updated all `/api/repos/*` & `/api/issues/*` calls in `frontend/src/app/dashboard/page.tsx` to use `apiFetch`.
 
 ### Pending / Not Yet Implemented
-- [ ] **GitHub OAuth Migration — Route Scoping & Frontend Pairing:** Multi-tenant owner scoping in `repos.py`/`issues.py` (removing shared `API_ACCESS_KEY`/manual PAT), DB schema migration for `repositories.owner_user_id` on pre-existing Postgres tables, and frontend OAuth UI pairing (`dashboard/page.tsx`) remain pending.
+- [ ] **GitHub OAuth Migration — Route Scoping & Login UI:** Multi-tenant owner scoping in `repos.py`/`issues.py` (removing shared `API_ACCESS_KEY`/manual PAT), DB schema migration for `repositories.owner_user_id` on pre-existing Postgres tables, and frontend "Sign in with GitHub" UI in `dashboard/page.tsx` remain pending.
 - [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 
 ---
@@ -74,8 +75,8 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - **Key Precedence Rule (`backend/app/config.py`, `backend/app/agent/agent.py`):**
   - `GEMINI_API_KEY` takes explicit precedence over `GOOGLE_API_KEY` (with a warning logged without secrets if both differ); either sets `GOOGLE_GENAI_USE_VERTEXAI="False"`.
   - Only if both `GEMINI_API_KEY` and `GOOGLE_API_KEY` are unset does `agent.py` attempt `google.auth.default()` for Vertex AI ADC (`GOOGLE_CLOUD_LOCATION="global"`, `GOOGLE_GENAI_USE_VERTEXAI="True"`). On boot in production (`IS_PRODUCTION`), missing AI provider credentials raise `RuntimeError`.
-- **Frontend Env Var (`frontend/src/app/dashboard/page.tsx`, `frontend/Dockerfile`):**
-  - `NEXT_PUBLIC_API_URL` (compiled at build time; defaults to `https://issuepilot.onrender.com` when `NODE_ENV === "production"`, otherwise `http://localhost:8000`).
+- **Frontend Env Var (`frontend/src/lib/api.ts`, `frontend/Dockerfile`):**
+  - `NEXT_PUBLIC_API_URL` (compiled at build time; defaults locally to `http://localhost:8000` with no hardcoded production URLs).
 - **Mandatory Production Constraints:**
   - Use `fastapi.encoders.jsonable_encoder` inside manual `JSONResponse` calls containing SQLModel/UUID/datetime objects (`routers/issues.py`).
   - Keep `Cache-Control: no-store` on issue read endpoints so polling sees updated `priority` and `triaged_at` fields immediately.

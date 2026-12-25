@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { ThemeToggle } from "../ThemeToggle";
+import { apiFetch } from "@/lib/api";
 
 // Types
 interface Repository {
@@ -30,8 +31,7 @@ interface IssueTriage {
   triaged_at: string | null;
 }
 
-function buildIssuesUrl(
-  apiHost: string,
+function buildIssuesPath(
   repoId: string,
   priority: string,
   duplicate: string,
@@ -42,12 +42,10 @@ function buildIssuesUrl(
   if (duplicate === "yes") params.append("is_duplicate", "true");
   if (duplicate === "no") params.append("is_duplicate", "false");
   const query = params.toString();
-  return query ? `${apiHost}/api/issues?${query}` : `${apiHost}/api/issues`;
+  return query ? `/api/issues?${query}` : "/api/issues";
 }
 
 export default function Home() {
-  const API_HOST = process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? "https://issuepilot.onrender.com" : "http://localhost:8000");
-
   // State
   const [activeTab, setActiveTab] = useState<"dashboard" | "connect" | "queue">("dashboard");
   const [repos, setRepos] = useState<Repository[]>([]);
@@ -77,7 +75,7 @@ export default function Home() {
   // Fetch Connected Repositories
   const fetchRepos = async () => {
     try {
-      const res = await fetch(`${API_HOST}/api/repos`);
+      const res = await apiFetch("/api/repos");
       if (res.ok) {
         const data = await res.json();
         setRepos(data);
@@ -91,8 +89,8 @@ export default function Home() {
   const fetchIssues = async () => {
     setIsLoadingIssues(true);
     try {
-      const res = await fetch(
-        buildIssuesUrl(API_HOST, selectedRepoFilter, priorityFilter, duplicateFilter),
+      const res = await apiFetch(
+        buildIssuesPath(selectedRepoFilter, priorityFilter, duplicateFilter),
       );
       if (res.ok) {
         const data = await res.json();
@@ -111,7 +109,7 @@ export default function Home() {
 
     const loadRepos = async () => {
       try {
-        const res = await fetch(`${API_HOST}/api/repos`, { signal: controller.signal });
+        const res = await apiFetch("/api/repos", { signal: controller.signal });
         if (res.ok) {
           const data = await res.json();
           if (!cancelled) {
@@ -130,7 +128,7 @@ export default function Home() {
       cancelled = true;
       controller.abort();
     };
-  }, [API_HOST]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,13 +136,12 @@ export default function Home() {
 
     const loadIssues = async () => {
       try {
-        const url = buildIssuesUrl(
-          API_HOST,
+        const path = buildIssuesPath(
           selectedRepoFilter,
           priorityFilter,
           duplicateFilter,
         );
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await apiFetch(path, { signal: controller.signal });
         if (res.ok) {
           const data = await res.json();
           if (!cancelled) {
@@ -167,7 +164,7 @@ export default function Home() {
       cancelled = true;
       controller.abort();
     };
-  }, [API_HOST, selectedRepoFilter, priorityFilter, duplicateFilter]);
+  }, [selectedRepoFilter, priorityFilter, duplicateFilter]);
 
   // Connect Repo
   const handleConnectRepo = async (e: React.FormEvent) => {
@@ -177,7 +174,7 @@ export default function Home() {
     setConnectSuccess(false);
 
     try {
-      const res = await fetch(`${API_HOST}/api/repos/connect`, {
+      const res = await apiFetch("/api/repos/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ owner, name: repoName, pat }),
@@ -208,7 +205,7 @@ export default function Home() {
   const handleDisconnectRepo = async (repoId: string) => {
     if (!confirm("Are you sure you want to disconnect this repository? All triaged issue records will remain in the database but webhook sync will stop.")) return;
     try {
-      const res = await fetch(`${API_HOST}/api/repos/${repoId}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/repos/${repoId}`, { method: "DELETE" });
       if (res.ok) {
         fetchRepos();
         if (selectedRepoFilter === repoId) setSelectedRepoFilter("");
@@ -223,7 +220,7 @@ export default function Home() {
     setTriageLoadingId(issueId);
     let res: Response | null = null;
     try {
-      res = await fetch(`${API_HOST}/api/issues/${issueId}/triage`, { method: "POST" });
+      res = await apiFetch(`/api/issues/${issueId}/triage`, { method: "POST" });
       if (res.ok) {
         // Poll for updates or just refresh list after a short delay
         setTimeout(() => {
@@ -231,7 +228,7 @@ export default function Home() {
           setTriageLoadingId(null);
           // If the currently viewed issue was the one triaged, update it
           if (selectedIssue?.id === issueId) {
-            fetch(`${API_HOST}/api/issues/${issueId}`)
+            apiFetch(`/api/issues/${issueId}`)
               .then(r => r.json())
               .then(data => setSelectedIssue(data));
           }
