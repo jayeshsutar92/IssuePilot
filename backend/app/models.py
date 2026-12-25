@@ -21,7 +21,7 @@ class Repository(SQLModel, table=True):
     __tablename__ = "repositories"
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True, index=True)
-    owner_user_id: uuid.UUID = Field(foreign_key="users.id", index=True)
+    owner_user_id: uuid.UUID = Field(foreign_key="users.id", index=True, nullable=False)
     owner: str = Field(index=True)
     name: str = Field(index=True)
     github_id: int = Field(unique=True, index=True)

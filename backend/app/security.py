@@ -17,7 +17,6 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _redis_client: Optional[aioredis.Redis] = None
-_SESSION_JWT_TTL_SECONDS = 60 * 60 * 24 * 7
 
 
 def _get_fernet() -> Fernet:
@@ -41,11 +40,11 @@ def encrypt_token(token: str) -> str:
 def decrypt_token(cipher: str) -> str:
     """Decrypt a stored Fernet-encrypted GitHub OAuth access token."""
     if not cipher or not cipher.strip():
-        raise ValueError("Encrypted token must not be empty.")
+        raise RuntimeError("Encrypted token must not be empty.")
     try:
         return _get_fernet().decrypt(cipher.strip().encode("utf-8")).decode("utf-8")
-    except InvalidToken as exc:
-        raise ValueError("Invalid or corrupted encrypted token.") from exc
+    except (InvalidToken, ValueError) as exc:
+        raise RuntimeError("Failed to decrypt stored GitHub token.") from exc
 
 
 def create_session_jwt(user_id: uuid.UUID) -> str:
@@ -57,7 +56,7 @@ def create_session_jwt(user_id: uuid.UUID) -> str:
     payload = {
         "sub": str(user_id),
         "iat": now,
-        "exp": now + datetime.timedelta(seconds=_SESSION_JWT_TTL_SECONDS),
+        "exp": now + datetime.timedelta(hours=settings.SESSION_JWT_EXPIRE_HOURS),
     }
     return jwt.encode(payload, secret, algorithm="HS256")
 

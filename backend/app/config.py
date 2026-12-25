@@ -126,6 +126,7 @@ class Settings:
     GITHUB_OAUTH_REDIRECT_URI: str = os.getenv("GITHUB_OAUTH_REDIRECT_URI", "").strip()
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
     SESSION_JWT_SECRET: str = os.getenv("SESSION_JWT_SECRET", "").strip()
+    SESSION_JWT_EXPIRE_HOURS: int = int(os.getenv("SESSION_JWT_EXPIRE_HOURS", "168"))
     TOKEN_ENCRYPTION_KEY: str = os.getenv("TOKEN_ENCRYPTION_KEY", "").strip()
     ALLOWED_ORIGINS: list[str] = _parse_allowed_origins(
         os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,https://issue-pilot-psi.vercel.app")
