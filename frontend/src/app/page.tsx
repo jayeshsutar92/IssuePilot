@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ThemeToggle } from "./ThemeToggle";
+import { LandingAuthActions } from "@/components/LandingAuthActions";
 
 export default function LandingPage() {
   return (
@@ -38,14 +39,7 @@ export default function LandingPage() {
           IssuePilot automatically reviews incoming GitHub issues, identifies duplicates, extracts missing diagnostic context, and assigns priority labels—saving maintainers hours of manual triaging.
         </p>
         
-        <div className="flex flex-col sm:flex-row items-center space-y-4 sm:space-y-0 sm:space-x-4 w-full sm:w-auto">
-          <Link href="/dashboard" className="w-full sm:w-auto px-8 py-4 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-bold hover:shadow-lg hover:shadow-indigo-500/25 hover:-translate-y-0.5 transition-all duration-200">
-            View Dashboard
-          </Link>
-          <Link href="/dashboard" className="w-full sm:w-auto px-8 py-4 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 font-bold hover:bg-slate-50 dark:hover:bg-zinc-800 hover:shadow-lg transition-all duration-200">
-            Connect a Repository
-          </Link>
-        </div>
+        <LandingAuthActions />
       </section>
 
       {/* Feature Grid */}

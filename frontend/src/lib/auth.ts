@@ -1,4 +1,6 @@
-import { apiFetch } from "./api";
+import { API_BASE_URL, apiFetch } from "./api";
+
+export const GITHUB_LOGIN_URL = `${API_BASE_URL}/api/auth/github/login`;
 
 export interface User {
   id: string;

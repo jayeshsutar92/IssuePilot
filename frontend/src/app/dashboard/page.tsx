@@ -1,8 +1,13 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { ThemeToggle } from "../ThemeToggle";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { GITHUB_LOGIN_URL } from "@/lib/auth";
 
 // Types
 interface Repository {
@@ -46,6 +51,9 @@ function buildIssuesPath(
 }
 
 export default function Home() {
+  const router = useRouter();
+  const { user, isLoading: isAuthLoading, isAuthenticated, logout } = useAuth();
+
   // State
   const [activeTab, setActiveTab] = useState<"dashboard" | "connect" | "queue">("dashboard");
   const [repos, setRepos] = useState<Repository[]>([]);
@@ -60,7 +68,6 @@ export default function Home() {
   // Connect Repo Form
   const [owner, setOwner] = useState("");
   const [repoName, setRepoName] = useState("");
-  const [pat, setPat] = useState("");
   const [isConnecting, setIsConnecting] = useState(false);
   const [connectError, setConnectError] = useState("");
   const [connectSuccess, setConnectSuccess] = useState(false);
@@ -104,6 +111,10 @@ export default function Home() {
   };
 
   useEffect(() => {
+    if (isAuthLoading || !isAuthenticated) {
+      return;
+    }
+
     let cancelled = false;
     const controller = new AbortController();
 
@@ -128,9 +139,13 @@ export default function Home() {
       cancelled = true;
       controller.abort();
     };
-  }, []);
+  }, [isAuthLoading, isAuthenticated]);
 
   useEffect(() => {
+    if (isAuthLoading || !isAuthenticated) {
+      return;
+    }
+
     let cancelled = false;
     const controller = new AbortController();
 
@@ -164,7 +179,25 @@ export default function Home() {
       cancelled = true;
       controller.abort();
     };
-  }, [selectedRepoFilter, priorityFilter, duplicateFilter]);
+  }, [isAuthLoading, isAuthenticated, selectedRepoFilter, priorityFilter, duplicateFilter]);
+
+  const handleLogout = async () => {
+    await logout();
+    setRepos([]);
+    setIssues([]);
+    setSelectedIssue(null);
+    setSelectedRepoFilter("");
+    setPriorityFilter("");
+    setDuplicateFilter("");
+    setOwner("");
+    setRepoName("");
+    setConnectError("");
+    setConnectSuccess(false);
+    setCopiedIssueId(null);
+    setTriageLoadingId(null);
+    setActiveTab("dashboard");
+    router.push("/");
+  };
 
   // Connect Repo
   const handleConnectRepo = async (e: React.FormEvent) => {
@@ -177,14 +210,13 @@ export default function Home() {
       const res = await apiFetch("/api/repos/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ owner, name: repoName, pat }),
+        body: JSON.stringify({ owner, name: repoName }),
       });
 
       if (res.ok) {
         setConnectSuccess(true);
         setOwner("");
         setRepoName("");
-        setPat("");
         fetchRepos();
         setTimeout(() => {
           setActiveTab("queue");
@@ -192,7 +224,7 @@ export default function Home() {
         }, 1500);
       } else {
         const errData = await res.json();
-        setConnectError(errData.detail || "Connection failed. Please check repository details and PAT.");
+        setConnectError(errData.detail || "Connection failed. Please verify the repository owner and name.");
       }
     } catch {
       setConnectError("Network error. Make sure backend is running.");
@@ -318,6 +350,62 @@ ${response}`;
     missingInfo: issues.filter(i => i.missing_information && i.missing_information.length > 0).length,
   };
 
+  if (isAuthLoading) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#0B0C10] text-slate-900 dark:text-zinc-100 flex items-center justify-center p-6">
+        <div className="flex items-center space-x-3 text-sm font-medium text-slate-600 dark:text-zinc-400">
+          <svg className="animate-spin h-5 w-5 text-indigo-600 dark:text-indigo-400" fill="none" viewBox="0 0 24 24">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+          </svg>
+          <span>Checking GitHub session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated || !user) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#0B0C10] text-slate-900 dark:text-zinc-100 flex flex-col items-center justify-center p-6 relative">
+        <div className="absolute top-6 right-6">
+          <ThemeToggle />
+        </div>
+        <div className="max-w-md w-full bg-white dark:bg-[#12131C] border border-slate-200 dark:border-zinc-800/80 rounded-2xl p-8 shadow-xl text-center space-y-6">
+          <div className="flex items-center justify-center space-x-3">
+            <svg className="w-8 h-8 text-indigo-600 dark:text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.905 0-5.54-1.037-7.614-2.766" />
+            </svg>
+            <span className="font-extrabold text-xl tracking-tight bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 bg-clip-text text-transparent">IssuePilot</span>
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Sign in to access your triage dashboard</h1>
+            <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
+              Authenticate with your GitHub account to connect repositories, sync incoming issues, and review AI triage assessments.
+            </p>
+          </div>
+          <a
+            href={GITHUB_LOGIN_URL}
+            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-bold text-sm hover:from-indigo-500 hover:to-purple-500 transition-all shadow-lg shadow-indigo-500/20 inline-flex items-center justify-center space-x-2.5"
+          >
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                fillRule="evenodd"
+                clipRule="evenodd"
+                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+              />
+            </svg>
+            <span>Sign in with GitHub</span>
+          </a>
+          <div>
+            <Link href="/" className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors">
+              Back to home
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-[#0B0C10] text-slate-900 dark:text-zinc-100 font-sans overflow-hidden">
       {/* Sidebar Navigation */}
@@ -412,7 +500,33 @@ ${response}`;
           <div className="flex items-center space-x-3 text-xs text-slate-500 dark:text-zinc-500 font-mono">
             <ThemeToggle />
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span>API Connected</span>
+            <span className="hidden sm:inline">API Connected</span>
+            <div className="flex items-center space-x-2 pl-3 border-l border-slate-200 dark:border-zinc-800">
+              {user.avatar_url && /^https?:\/\//i.test(user.avatar_url) ? (
+                <Image
+                  src={user.avatar_url}
+                  alt={`${user.username} avatar`}
+                  width={24}
+                  height={24}
+                  unoptimized
+                  className="w-6 h-6 rounded-full object-cover border border-slate-300 dark:border-zinc-700"
+                />
+              ) : (
+                <span className="w-6 h-6 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center uppercase">
+                  {user.username.slice(0, 1)}
+                </span>
+              )}
+              <span className="text-slate-700 dark:text-zinc-200 font-sans font-semibold max-w-[120px] truncate">
+                {user.username}
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="ml-1 px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 font-sans font-semibold transition-colors"
+              >
+                Logout
+              </button>
+            </div>
           </div>
         </header>
 
@@ -553,7 +667,7 @@ ${response}`;
                 <div className="space-y-2">
                   <h3 className="text-xl font-bold text-slate-900 dark:text-white">Connect GitHub Repository</h3>
                   <p className="text-xs text-slate-500 dark:text-zinc-400">
-                    Use a fine-grained Personal Access Token (PAT) scoped strictly to Issues (Read) to connect repositories. Once linked, IssuePilot will import existing issues and configure triage models.
+                    Enter the GitHub owner and repository name to link it using your authenticated GitHub session. IssuePilot will import existing issues and run AI triage automatically.
                   </p>
                 </div>
 
@@ -581,19 +695,6 @@ ${response}`;
                         className="w-full bg-slate-50 dark:bg-[#0B0C10] border border-slate-300 dark:border-zinc-700/60 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 text-slate-900 dark:text-white placeholder-zinc-600 transition-colors"
                       />
                     </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wide">GitHub Personal Access Token (PAT)</label>
-                    <input
-                      type="password"
-                      required
-                      placeholder="ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                      value={pat}
-                      onChange={(e) => setPat(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-[#0B0C10] border border-slate-300 dark:border-zinc-700/60 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 text-slate-900 dark:text-white placeholder-zinc-600 font-mono transition-colors"
-                    />
-                    <div className="text-[10px] text-slate-400 dark:text-zinc-500 mt-1">Requires standard read access to issues and search APIs. Token is kept on the server to make fetch requests.</div>
                   </div>
 
                   {connectError && (

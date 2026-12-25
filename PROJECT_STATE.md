@@ -50,9 +50,10 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 
 - [x] **GitHub OAuth Migration — Auth Routes & Session Cookies:** Created `backend/app/routers/auth.py` and mounted it in `backend/app/main.py` under `/api/auth` (`GET /github/login` with Redis/signed-cookie CSRF state, `GET /github/callback` exchanging code, encrypting token, upserting `User`, and setting `HttpOnly` JWT cookie, `GET /me` returning safe `AuthUserResponse`, and `POST /logout` clearing the cookie).
 - [x] **Frontend Credentialed Client & Auth Context:** Added `User` interface and auth helpers (`frontend/src/lib/auth.ts`), credentialed `apiFetch` client (`frontend/src/lib/api.ts`) using `NEXT_PUBLIC_API_URL` and `credentials: "include"`, `AuthProvider`/`useAuth` context (`frontend/src/context/AuthContext.tsx`) wrapped in `frontend/src/app/layout.tsx`, and updated all `/api/repos/*` & `/api/issues/*` calls in `frontend/src/app/dashboard/page.tsx` to use `apiFetch`.
+- [x] **Frontend GitHub OAuth UI, Route Guard & PAT Removal:** Added `LandingAuthActions` (`frontend/src/components/LandingAuthActions.tsx`) on `frontend/src/app/page.tsx`, added `useAuth` loading/unauthenticated route guard, profile header (`avatar_url` + `username`), client-state-clearing `Logout` handler, and removed the manual PAT input flow in `frontend/src/app/dashboard/page.tsx` (plus `useSyncExternalStore` hydration guard in `frontend/src/app/ThemeToggle.tsx`).
 
 ### Pending / Not Yet Implemented
-- [ ] **GitHub OAuth Migration — Route Scoping & Login UI:** Multi-tenant owner scoping in `repos.py`/`issues.py` (removing shared `API_ACCESS_KEY`/manual PAT), DB schema migration for `repositories.owner_user_id` on pre-existing Postgres tables, and frontend "Sign in with GitHub" UI in `dashboard/page.tsx` remain pending.
+- [ ] **GitHub OAuth Migration — Backend Route Scoping:** Multi-tenant owner scoping and OAuth-backed repo connection in `backend/app/routers/repos.py` and `issues.py` (removing `API_ACCESS_KEY` / `pat` requirement from `ConnectRepoRequest`) plus DB schema migration for `repositories.owner_user_id` on pre-existing Postgres tables remain pending.
 - [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 
 ---
