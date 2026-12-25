@@ -9,7 +9,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.agent.agent import configure_ai_provider
 from app.config import settings
 from app.database import create_db_and_tables
-from app.routers import issues, repos, webhooks
+from app.routers import auth, issues, repos, webhooks
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +136,7 @@ def on_startup():
 
 
 # Include Routers
+app.include_router(auth.router)
 app.include_router(repos.router)
 app.include_router(issues.router)
 app.include_router(webhooks.router)

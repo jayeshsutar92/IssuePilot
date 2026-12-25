@@ -48,8 +48,10 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - [x] **GitHub OAuth Migration — Setup & Config:** Added `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`, `FRONTEND_URL`, `SESSION_JWT_SECRET`, `SESSION_JWT_EXPIRE_HOURS`, and `TOKEN_ENCRYPTION_KEY` loading and `ENVIRONMENT=production` fail-fast validation (`validate_oauth_settings`) in `backend/app/config.py`, plus placeholder defaults in `backend/.env.example`.
 - [x] **GitHub OAuth Migration — Models & Security Utilities:** Added `cryptography` and `PyJWT` (`backend/requirements.txt`, `pyproject.toml`, `uv.lock`), implemented the `User` SQLModel table (`users`) and non-null `Repository.owner_user_id` FK (`backend/app/models.py`), and added Fernet token encryption (`encrypt_token` / `decrypt_token`) and HS256 JWT helpers (`create_session_jwt` / `verify_session_jwt`) in `backend/app/security.py`.
 
+- [x] **GitHub OAuth Migration — Auth Routes & Session Cookies:** Created `backend/app/routers/auth.py` and mounted it in `backend/app/main.py` under `/api/auth` (`GET /github/login` with Redis/signed-cookie CSRF state, `GET /github/callback` exchanging code, encrypting token, upserting `User`, and setting `HttpOnly` JWT cookie, `GET /me` returning safe `AuthUserResponse`, and `POST /logout` clearing the cookie).
+
 ### Pending / Not Yet Implemented
-- [ ] **GitHub OAuth Migration — Auth Routes, Scoping & Frontend Pairing:** OAuth login/callback/logout routes (`auth.py`), multi-tenant owner scoping in routers, DB schema migration for `repositories.owner_user_id` on pre-existing Postgres tables, and frontend OAuth UI pairing (`dashboard/page.tsx`) remain pending (currently uses `API_ACCESS_KEY` bearer/API-key auth).
+- [ ] **GitHub OAuth Migration — Route Scoping & Frontend Pairing:** Multi-tenant owner scoping in `repos.py`/`issues.py` (removing shared `API_ACCESS_KEY`/manual PAT), DB schema migration for `repositories.owner_user_id` on pre-existing Postgres tables, and frontend OAuth UI pairing (`dashboard/page.tsx`) remain pending.
 - [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 
 ---
@@ -86,6 +88,7 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 ## 5. Known Issues, Constraints & Next Steps
 - **Known Gaps:** Shared `API_ACCESS_KEY` auth needs frontend pairing (or GitHub OAuth multi-tenancy), and `test_dummy.py` is still a placeholder.
 - **Quota & Cost Constraints:** Gemini API calls (`gemini-2.5-flash`) are subject to rate limits (`429 RESOURCE_EXHAUSTED`) and token costs; `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
+- **Active Endpoints:** `/api/auth/*` (`github/login`, `github/callback`, `me`, `logout`), `/api/repos/*`, `/api/issues/*`, `/api/webhooks/github`.
 - **Prioritized Next Steps:**
   1. Pair frontend `/dashboard` API calls with `API_ACCESS_KEY` via Next.js server routes/API proxy or implement GitHub OAuth per-user scoping.
   2. Replace `test_dummy.py` with comprehensive unit/security tests (and pass `--build-arg NEXT_PUBLIC_API_URL=...` for Docker frontend builds).
