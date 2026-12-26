@@ -10,15 +10,11 @@ from sqlmodel import Session
 from app.agent.schemas import PriorityEnum
 from app.config import settings
 from app.database import get_session
-from app.models import IssueTriage, Repository
-from app.security import enforce_rate_limit, require_api_auth
+from app.models import IssueTriage, Repository, User
+from app.security import enforce_rate_limit, get_current_user
 from app.services.triage import get_triage_status, run_issue_triage, set_triage_status
 
-router = APIRouter(
-    prefix="/api/issues",
-    tags=["Issues"],
-    dependencies=[Depends(require_api_auth)],
-)
+router = APIRouter(prefix="/api/issues", tags=["Issues"])
 
 
 class ManualTriageResponse(BaseModel):
@@ -33,16 +29,46 @@ class TriageStatusResponse(BaseModel):
     reason: Optional[str] = None
 
 
+def _get_owned_issue(
+    db: Session, issue_id: uuid.UUID, user_id: uuid.UUID
+) -> tuple[IssueTriage, Repository]:
+    """Fetch an issue only if its parent repository belongs to user_id."""
+    row = (
+        db.query(IssueTriage, Repository)
+        .join(Repository, IssueTriage.repo_id == Repository.id)
+        .filter(
+            IssueTriage.id == issue_id,
+            Repository.owner_user_id == user_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    return row
+
+
 @router.get("", response_model=List[IssueTriage])
 async def list_issues(
     repo_id: Optional[uuid.UUID] = None,
     priority: Optional[PriorityEnum] = None,
     is_duplicate: Optional[bool] = None,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
-    query = db.query(IssueTriage)
+    query = (
+        db.query(IssueTriage)
+        .join(Repository, IssueTriage.repo_id == Repository.id)
+        .filter(Repository.owner_user_id == current_user.id)
+    )
     if repo_id:
-        repo = db.query(Repository).filter(Repository.id == repo_id).first()
+        repo = (
+            db.query(Repository)
+            .filter(
+                Repository.id == repo_id,
+                Repository.owner_user_id == current_user.id,
+            )
+            .first()
+        )
         if not repo:
             raise HTTPException(status_code=404, detail="Repository not found")
         query = query.filter(IssueTriage.repo_id == repo_id)
@@ -63,12 +89,11 @@ async def list_issues(
 async def get_issue_details(
     issue_id: uuid.UUID,
     response: Response,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
     response.headers["Cache-Control"] = "no-store"
-    issue = db.query(IssueTriage).filter(IssueTriage.id == issue_id).first()
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+    issue, _ = _get_owned_issue(db, issue_id, current_user.id)
     return issue
 
 
@@ -76,12 +101,11 @@ async def get_issue_details(
 async def get_issue_triage_status(
     issue_id: uuid.UUID,
     response: Response,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
     response.headers["Cache-Control"] = "no-store"
-    issue = db.query(IssueTriage).filter(IssueTriage.id == issue_id).first()
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+    issue, _ = _get_owned_issue(db, issue_id, current_user.id)
 
     tracked = await get_triage_status(issue_id)
     if tracked:
@@ -101,22 +125,17 @@ async def trigger_manual_triage(
     issue_id: uuid.UUID,
     request: Request,
     background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
     await enforce_rate_limit(
         request,
         scope="issue_triage",
-        resource_id=str(issue_id),
+        resource_id=f"{current_user.id}:{issue_id}",
         max_requests=settings.RATE_LIMIT_TRIAGE_MAX,
     )
 
-    issue = db.query(IssueTriage).filter(IssueTriage.id == issue_id).first()
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
-
-    repo = db.query(Repository).filter(Repository.id == issue.repo_id).first()
-    if not repo:
-        raise HTTPException(status_code=404, detail="Repository not found")
+    issue, repo = _get_owned_issue(db, issue_id, current_user.id)
 
     # Preserve existing valid triage data until replacement triage succeeds
     await set_triage_status(issue.id, "queued")

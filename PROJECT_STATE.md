@@ -7,7 +7,7 @@
 
 ## 1. Project Snapshot
 - **Project:** IssuePilot — AI-powered GitHub Issue Triage Assistant
-- **Current Status:** Working full-stack MVP deployed in production with multi-agent triage, GitHub sync/webhook ingestion, interactive dashboard, and all High (`H-1`–`H-5`), Medium (`M-1`–`M-4`), and Low (`L-1`–`L-4`) security audit vulnerabilities resolved; frontend auth pairing and expanded unit tests remain pending.
+- **Current Status:** Full-stack GitHub OAuth App migration complete (session cookie auth, Fernet token encryption, owner-scoped repository/issue routes, manual PAT removed, PostgreSQL schema synced); expanded unit tests and optional Groq migration remain pending.
 - **Live Deployment Targets:**
   - **Frontend (Vercel):** `https://issue-pilot-psi.vercel.app`
   - **Backend (Render):** `https://issuepilot.onrender.com`
@@ -54,9 +54,10 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - [x] **Frontend Verification, Lint & Production Build:** Verified `npm run lint` (0 errors, 0 warnings), `npx tsc --noEmit` (0 errors), `npm run build` (5/5 static pages built cleanly), and full `frontend/src` security audit (all API calls via credentialed `apiFetch`, zero `any`/`eslint-disable`/`dangerouslySetInnerHTML`/`eval`/`localStorage`/`sessionStorage`/manual PAT remnants).
 - [x] **Docker Compose & Env Wiring:** Forwarded `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`, `FRONTEND_URL`, `SESSION_JWT_SECRET`, `SESSION_JWT_EXPIRE_HOURS`, and `TOKEN_ENCRYPTION_KEY` to `backend` and passed `NEXT_PUBLIC_API_URL` via `frontend.build.args` in `docker-compose.yml` (with placeholders documented in `.env.example`).
 - [x] **Database Schema Sync (`repositories.owner_user_id`):** Added idempotent schema sync in `backend/app/database.py` (`create_db_and_tables`) and applied `owner_user_id` (`UUID NOT NULL REFERENCES users(id)`) plus `ix_repositories_owner_user_id` to the live PostgreSQL `repositories` table.
+- [x] **Backend OAuth Session Scoping & PAT Removal:** Added `get_current_user` (`issuepilot_session` cookie -> `verify_session_jwt` -> `User`) in `backend/app/security.py` (reused in `auth.py`, `repos.py`, `issues.py`), removed `pat` from `ConnectRepoRequest` (`repos.py`), scoped all repository/issue reads, deletes, and manual triage triggers strictly to `Repository.owner_user_id == current_user.id` (`404` / `403` on cross-user access), and updated `sync_repository_issues` (`services/sync.py`) to decrypt the owner's stored OAuth token inside an isolated `Session(engine)`.
 
 ### Pending / Not Yet Implemented
-- [ ] **GitHub OAuth Migration — Backend Route Scoping:** Multi-tenant owner scoping and OAuth-backed repo connection in `backend/app/routers/repos.py` and `issues.py` (removing `API_ACCESS_KEY` / `pat` requirement from `ConnectRepoRequest`) remain pending.
+- [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 - [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 
 ---
@@ -91,12 +92,12 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 ---
 
 ## 5. Known Issues, Constraints & Next Steps
-- **Known Gaps:** Shared `API_ACCESS_KEY` auth needs frontend pairing (or GitHub OAuth multi-tenancy), and `test_dummy.py` is still a placeholder.
+- **Known Gaps:** `backend/tests/unit/test_dummy.py` is still a placeholder; `github_search_issues` in `backend/app/agent/tools.py` still reads global `GITHUB_PAT` during duplicate search rather than the repository owner's OAuth token, and production cross-origin cookies (`Vercel` <-> `Render`) require same-site proxy routing or `SameSite=None; Secure`.
 - **Quota & Cost Constraints:** Gemini API calls (`gemini-2.5-flash`) are subject to rate limits (`429 RESOURCE_EXHAUSTED`) and token costs; `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
 - **Active Endpoints:** `/api/auth/*` (`github/login`, `github/callback`, `me`, `logout`), `/api/repos/*`, `/api/issues/*`, `/api/webhooks/github`.
 - **Prioritized Next Steps:**
-  1. Pair frontend `/dashboard` API calls with `API_ACCESS_KEY` via Next.js server routes/API proxy or implement GitHub OAuth per-user scoping.
-  2. Replace `test_dummy.py` with comprehensive unit/security tests (and pass `--build-arg NEXT_PUBLIC_API_URL=...` for Docker frontend builds).
+  1. Replace `test_dummy.py` with comprehensive unit/security tests (and pass `--build-arg NEXT_PUBLIC_API_URL=...` for Docker frontend builds).
+  2. Wire same-site proxy or `SameSite=None; Secure` for cross-origin production cookies and pass owner OAuth token context to `github_search_issues` if needed.
 
 ---
 

@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import hmac
 import logging
@@ -9,14 +10,19 @@ from typing import Optional
 import jwt
 import redis.asyncio as aioredis
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import Header, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from redis.exceptions import RedisError
+from sqlmodel import Session
 
 from app.config import settings
+from app.database import get_session
+from app.models import User
 
 logger = logging.getLogger(__name__)
 
+SESSION_COOKIE_NAME = "issuepilot_session"
 _redis_client: Optional[aioredis.Redis] = None
+_redis_loop: Optional[asyncio.AbstractEventLoop] = None
 
 
 def _get_fernet() -> Fernet:
@@ -92,12 +98,41 @@ def verify_session_jwt(token: str) -> uuid.UUID:
         )
 
 
+async def get_current_user(
+    request: Request,
+    db: Session = Depends(get_session),
+) -> User:
+    """Authenticate caller from the HttpOnly issuepilot_session cookie and return the User."""
+    session_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not session_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user_id = verify_session_jwt(session_token)
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
 def _get_redis_client() -> Optional[aioredis.Redis]:
-    """Return a lazily initialized async Redis client, or None if disabled/invalid."""
-    global _redis_client
+    """Return a lazily initialized async Redis client bound to the active event loop."""
+    global _redis_client, _redis_loop
     if not settings.REDIS_URL:
         return None
-    if _redis_client is None:
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    if _redis_client is None or _redis_loop is not current_loop:
         _redis_client = aioredis.from_url(
             settings.REDIS_URL,
             encoding="utf-8",
@@ -105,6 +140,7 @@ def _get_redis_client() -> Optional[aioredis.Redis]:
             socket_connect_timeout=1.5,
             socket_timeout=1.5,
         )
+        _redis_loop = current_loop
     return _redis_client
 
 
@@ -195,5 +231,5 @@ async def enforce_rate_limit(
             )
     except HTTPException:
         raise
-    except (RedisError, OSError) as exc:
+    except (RedisError, OSError, RuntimeError) as exc:
         logger.warning("Redis rate limiter unavailable (%s); degrading safely.", type(exc).__name__)

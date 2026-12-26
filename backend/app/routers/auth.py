@@ -18,18 +18,19 @@ from app.config import settings
 from app.database import get_session
 from app.models import User
 from app.security import (
+    SESSION_COOKIE_NAME,
     _get_redis_client,
     create_session_jwt,
     encrypt_token,
     enforce_rate_limit,
-    verify_session_jwt,
+    get_current_user,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
-_SESSION_COOKIE_NAME = "issuepilot_session"
+_SESSION_COOKIE_NAME = SESSION_COOKIE_NAME
 _STATE_COOKIE_NAME = "issuepilot_oauth_state"
 _OAUTH_STATE_TTL_SECONDS = 300
 
@@ -331,34 +332,16 @@ async def github_callback(
 
 
 @router.get("/me", response_model=AuthUserResponse)
-async def get_current_user(
-    request: Request,
+async def get_current_user_profile(
     response: Response,
-    db: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
 ):
     """Return safe profile details for the currently authenticated user."""
     response.headers["Cache-Control"] = "no-store"
-    session_token = request.cookies.get(_SESSION_COOKIE_NAME)
-    if not session_token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    user_id = verify_session_jwt(session_token)
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
     return AuthUserResponse(
-        id=user.id,
-        username=user.username,
-        avatar_url=user.avatar_url,
+        id=current_user.id,
+        username=current_user.username,
+        avatar_url=current_user.avatar_url,
     )
 
 
