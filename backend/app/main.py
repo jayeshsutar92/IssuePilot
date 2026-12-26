@@ -6,7 +6,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.agent.agent import configure_ai_provider
 from app.config import settings
 from app.database import create_db_and_tables
 from app.routers import auth, issues, repos, webhooks
@@ -132,7 +131,10 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup():
     create_db_and_tables()
-    configure_ai_provider(fail_on_missing=False)
+    if settings.GROQ_API_KEY:
+        logger.info("AI provider configured via GROQ_API_KEY (model=%s).", settings.GROQ_MODEL)
+    else:
+        logger.warning("GROQ_API_KEY is not configured; AI triage runs will fail until set.")
 
 
 # Include Routers

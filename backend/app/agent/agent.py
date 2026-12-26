@@ -1,79 +1,157 @@
+import asyncio
 import logging
-import os
 
-import google.auth
-from google.adk.apps import App
-from google.adk.workflow import Workflow
-
-from app.config import resolve_ai_provider_mode, settings
+from app.agent.groq_client import GroqClient, GroqClientError
+from app.agent.nodes import (
+    run_duplicate_detector,
+    run_label_priority_predictor,
+    run_missing_info_checker,
+)
+from app.agent.schemas import (
+    DuplicateCheckResult,
+    IssueTriageResult,
+    LabelPriorityResult,
+    MissingInfoResult,
+    PriorityEnum,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def configure_ai_provider(fail_on_missing: bool = False) -> str:
-    """Configure Gemini API / Vertex AI provider with explicit precedence and safe logging."""
-    gemini_key = settings.GEMINI_API_KEY or os.environ.get("GEMINI_API_KEY", "").strip()
-    google_key = settings.GOOGLE_API_KEY or os.environ.get("GOOGLE_API_KEY", "").strip()
-    mode, resolved_key = resolve_ai_provider_mode(gemini_key, google_key)
+def _safe_priority(value: object) -> PriorityEnum:
+    try:
+        return PriorityEnum(value)
+    except Exception:
+        return PriorityEnum.LOW
 
-    if mode in {"GEMINI_API_KEY", "GOOGLE_API_KEY"}:
-        os.environ["GOOGLE_API_KEY"] = resolved_key
-        os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "False"
-        logger.info("AI provider configured via %s", mode)
-        return mode
+
+async def run_triage_workflow(
+    *,
+    issue_number: int,
+    title: str,
+    body: str,
+    repo_owner: str,
+    repo_name: str,
+    github_token: str | None = None,
+    client: GroqClient | None = None,
+) -> IssueTriageResult:
+    """Run duplicate, missing-info, and label/priority analyses concurrently via asyncio.gather."""
+    owns_client = client is None
+    active_client = client or GroqClient()
 
     try:
-        _, project_id = google.auth.default()
-        if project_id:
-            os.environ["GOOGLE_CLOUD_PROJECT"] = project_id
-            os.environ["GOOGLE_CLOUD_LOCATION"] = "global"
-            os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "True"
-            logger.info("AI provider configured via VERTEX_AI_ADC")
-            return "VERTEX_AI_ADC"
-    except Exception:
-        pass
+        dup_outcome, info_outcome, label_outcome = await asyncio.gather(
+            run_duplicate_detector(
+                repo_owner=repo_owner,
+                repo_name=repo_name,
+                issue_title=title,
+                issue_body=body,
+                github_token=github_token,
+                issue_number=issue_number,
+                client=active_client,
+            ),
+            run_missing_info_checker(
+                issue_title=title,
+                issue_body=body,
+                client=active_client,
+            ),
+            run_label_priority_predictor(
+                issue_title=title,
+                issue_body=body,
+                client=active_client,
+            ),
+            return_exceptions=True,
+        )
+    finally:
+        if owns_client:
+            await active_client.close()
 
-    message = (
-        "No valid AI provider configured: set GEMINI_API_KEY, GOOGLE_API_KEY, "
-        "or Google Cloud Vertex AI ADC."
+    outcomes = (dup_outcome, info_outcome, label_outcome)
+    exceptions = [item for item in outcomes if isinstance(item, BaseException)]
+    if len(exceptions) == len(outcomes):
+        first_exc = exceptions[0]
+        if isinstance(first_exc, GroqClientError):
+            raise first_exc
+        raise GroqClientError("All triage branches failed.") from first_exc
+
+    if isinstance(dup_outcome, BaseException):
+        logger.warning(
+            "Duplicate detector failed for issue #%s (%s); continuing with degraded result.",
+            issue_number,
+            type(dup_outcome).__name__,
+        )
+        dup_result = DuplicateCheckResult(
+            is_duplicate=False,
+            duplicate_issue_number=None,
+            rationale="Duplicate check could not be completed for this run.",
+        )
+    else:
+        dup_result = dup_outcome
+
+    if isinstance(info_outcome, BaseException):
+        logger.warning(
+            "Missing info checker failed for issue #%s (%s); continuing with degraded result.",
+            issue_number,
+            type(info_outcome).__name__,
+        )
+        info_result = MissingInfoResult(
+            is_missing_info=False,
+            missing_fields=[],
+            rationale="Missing information check could not be completed for this run.",
+        )
+    else:
+        info_result = info_outcome
+
+    if isinstance(label_outcome, BaseException):
+        logger.warning(
+            "Label/priority predictor failed for issue #%s (%s); continuing with degraded result.",
+            issue_number,
+            type(label_outcome).__name__,
+        )
+        label_result = LabelPriorityResult(
+            suggested_labels=[],
+            priority=PriorityEnum.LOW,
+            rationale="Priority and label prediction could not be completed for this run.",
+            suggested_response=(
+                "Thank you for reporting this issue. A maintainer will review it shortly."
+            ),
+        )
+    else:
+        label_result = label_outcome
+
+    priority = _safe_priority(label_result.priority)
+    missing_fields = info_result.missing_fields if info_result.is_missing_info else []
+
+    combined_rationale = (
+        f"### Duplicate Status\n"
+        f"- Duplicate? {dup_result.is_duplicate}\n"
+        f"- Duplicate Issue: #{dup_result.duplicate_issue_number if dup_result.duplicate_issue_number else 'N/A'}\n"
+        f"- Rationale: {dup_result.rationale or 'N/A'}\n\n"
+        f"### Missing Information\n"
+        f"- Missing Info? {info_result.is_missing_info}\n"
+        f"- Missing Fields: {', '.join(missing_fields) if missing_fields else 'None'}\n"
+        f"- Rationale: {info_result.rationale or 'N/A'}\n\n"
+        f"### Priority & Labels\n"
+        f"- Recommended Priority: {priority.value}\n"
+        f"- Suggested Labels: {', '.join(label_result.suggested_labels) if label_result.suggested_labels else 'None'}\n"
+        f"- Rationale: {label_result.rationale or 'N/A'}"
     )
-    if fail_on_missing:
-        logger.error(message)
-        raise RuntimeError(message)
-    logger.warning(message)
-    return "NONE"
 
+    logger.info(
+        "Triage completed for Issue #%s. Priority: %s, Duplicate: %s",
+        issue_number,
+        priority.value,
+        dup_result.is_duplicate,
+    )
 
-configure_ai_provider(fail_on_missing=False)
-
-from app.agent.nodes import (  # noqa: E402
-    duplicate_detector,
-    format_triage_summary,
-    initialize_state,
-    label_priority_predictor,
-    merge_analysis,
-    missing_info_checker,
-)
-from app.agent.schemas import IssueTriageResult  # noqa: E402
-
-# Define workflow edges
-edges = [
-    ("START", initialize_state),
-    (initialize_state, (duplicate_detector, missing_info_checker, label_priority_predictor)),
-    ((duplicate_detector, missing_info_checker, label_priority_predictor), merge_analysis),
-    (merge_analysis, format_triage_summary),
-]
-
-# Create the Issue Triage Workflow Agent
-root_agent = Workflow(
-    name="issue_triage_workflow",
-    edges=edges,
-    description="Analyzes GitHub issues for priority, duplicates, and missing information.",
-    output_schema=IssueTriageResult,
-)
-
-# Export the app container
-app = App(
-    root_agent=root_agent,
-    name="app",  # Must match directory name 'app' for evaluation consistency
-)
+    return IssueTriageResult(
+        issue_number=issue_number,
+        title=title or "Untitled",
+        priority=priority,
+        is_duplicate=dup_result.is_duplicate,
+        duplicate_issue_number=dup_result.duplicate_issue_number,
+        missing_information=missing_fields,
+        suggested_labels=label_result.suggested_labels,
+        rationale=combined_rationale,
+        suggested_maintainer_response=label_result.suggested_response,
+    )

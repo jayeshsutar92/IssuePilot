@@ -97,6 +97,7 @@ async def sync_repository_issues(
                     issue_number=issue_number,
                     title=title,
                     body=body,
+                    github_token=access_token,
                 )
             except Exception as triage_err:
                 logger.error(

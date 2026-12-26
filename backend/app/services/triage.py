@@ -2,39 +2,66 @@ import datetime
 import json
 import logging
 import uuid
-from typing import Optional
 
-from google.adk.runners import InMemoryRunner
-from google.genai import types
 from redis.exceptions import RedisError
 from sqlmodel import Session
 
-from app.agent.agent import app as adk_app
+from app.agent.agent import run_triage_workflow
 from app.database import engine
-from app.models import IssueTriage
-from app.security import _get_redis_client
+from app.models import IssueTriage, Repository, User
+from app.security import _get_redis_client, decrypt_token
 
 logger = logging.getLogger(__name__)
 
 _TRIAGE_STATUS_TTL_SECONDS = 3600
-_triage_status_fallback: dict[str, dict[str, Optional[str]]] = {}
+_triage_status_fallback: dict[str, dict[str, str | None]] = {}
 
 
 def _classify_triage_error(exc: Exception) -> str:
     """Map internal AI/runtime exceptions to sanitized client-safe failure reasons."""
-    msg = str(exc)
-    if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+    msg = str(exc).lower()
+    if "429" in msg or "rate-limit" in msg or "rate limit" in msg or "quota" in msg or "resource_exhausted" in msg:
         return "AI provider rate limit or quota exceeded."
-    if "API key" in msg or "API_KEY" in msg or "401" in msg or "403" in msg:
+    if "timeout" in msg or "timed out" in msg:
+        return "AI provider request timed out."
+    if "groq_api_key" in msg or "api key" in msg or "401" in msg or "403" in msg or "authentication" in msg:
         return "AI provider authentication failed."
     return "Triage execution failed."
 
 
+def _resolve_repo_owner_token(
+    db_session: Session, repo_id: uuid.UUID | str
+) -> str | None:
+    """Load and decrypt the repository owner's GitHub OAuth token when available."""
+    try:
+        parsed_repo_id = repo_id if isinstance(repo_id, uuid.UUID) else uuid.UUID(str(repo_id))
+    except (ValueError, TypeError):
+        return None
+
+    row = (
+        db_session.query(User)
+        .join(Repository, Repository.owner_user_id == User.id)
+        .filter(Repository.id == parsed_repo_id)
+        .first()
+    )
+    if not row or not row.encrypted_github_token:
+        return None
+
+    try:
+        return decrypt_token(row.encrypted_github_token)
+    except RuntimeError:
+        logger.warning(
+            "Failed to decrypt owner GitHub token for repo %s during triage.",
+            parsed_repo_id,
+        )
+        return None
+
+
 async def set_triage_status(
-    issue_id: uuid.UUID, status_value: str, reason: Optional[str] = None
+    issue_id: uuid.UUID, status_value: str, reason: str | None = None
 ) -> None:
     """Persist latest background triage job state in Redis with in-memory fallback."""
-    payload: dict[str, Optional[str]] = {"status": status_value, "reason": reason}
+    payload: dict[str, str | None] = {"status": status_value, "reason": reason}
     key = f"triage_status:{issue_id}"
     _triage_status_fallback[str(issue_id)] = payload
 
@@ -47,7 +74,7 @@ async def set_triage_status(
         logger.warning("Failed to store triage status in Redis (%s).", type(exc).__name__)
 
 
-async def get_triage_status(issue_id: uuid.UUID) -> Optional[dict[str, Optional[str]]]:
+async def get_triage_status(issue_id: uuid.UUID) -> dict[str, str | None] | None:
     """Retrieve latest background triage job state from Redis or in-memory fallback."""
     client = _get_redis_client()
     if client is not None:
@@ -69,12 +96,12 @@ async def run_issue_triage(
     issue_number: int,
     title: str,
     body: str,
+    github_token: str | None = None,
 ) -> IssueTriage | None:
-    """Runs the ADK agent workflow to triage an issue and saves analysis only on success."""
+    """Runs the async Groq triage workflow on an issue and saves results only on success."""
     issue_record: IssueTriage | None = None
     with Session(engine) as db_session:
         try:
-            # 1. Fetch or create the issue record
             issue_record = (
                 db_session.query(IssueTriage)
                 .filter(
@@ -98,74 +125,40 @@ async def run_issue_triage(
 
             await set_triage_status(issue_record.id, "running")
 
-            # 2. Setup the ADK Workflow runner
-            runner = InMemoryRunner(app=adk_app)
+            resolved_token = github_token or _resolve_repo_owner_token(db_session, repo_id)
 
-            # Create the ADK session with a unique user_id to isolate memory
-            unique_user_id = f"issue_{issue_number}_{uuid.uuid4().hex[:6]}"
-            adk_session = await runner.session_service.create_session(
-                app_name="app",
-                user_id=unique_user_id,
+            triage_result = await run_triage_workflow(
+                issue_number=issue_number,
+                title=title or "Untitled",
+                body=body or "No description",
+                repo_owner=owner,
+                repo_name=repo,
+                github_token=resolved_token,
             )
 
-            # Format input payload safely
-            input_data = {
-                "issue_number": issue_number,
-                "title": title or "Untitled",
-                "body": body or "No description",
-                "owner": owner,
-                "repo": repo,
-            }
-
-            # Run the workflow
-            output_result = None
-            async for event in runner.run_async(
-                user_id=unique_user_id,
-                session_id=adk_session.id,
-                new_message=types.Content(
-                    role="user",
-                    parts=[types.Part.from_text(text=json.dumps(input_data))],
-                ),
-            ):
-                if event.output is not None:
-                    output_result = event.output
-
-            if output_result:
-                # Extract data from Pydantic model or dict
-                if hasattr(output_result, "model_dump"):
-                    data = output_result.model_dump()
-                elif isinstance(output_result, dict):
-                    data = output_result
-                else:
-                    data = {}
-
-                if data:
-                    issue_record.priority = data.get("priority")
-                    issue_record.is_duplicate = data.get("is_duplicate", False)
-                    issue_record.duplicate_issue_number = data.get("duplicate_issue_number")
-                    issue_record.missing_information = data.get("missing_information", [])
-                    issue_record.suggested_labels = data.get("suggested_labels", [])
-                    issue_record.rationale = data.get("rationale")
-                    issue_record.suggested_maintainer_response = data.get(
-                        "suggested_maintainer_response"
-                    )
-                    issue_record.triaged_at = datetime.datetime.utcnow()
-
-                    db_session.add(issue_record)
-                    db_session.commit()
-                    db_session.refresh(issue_record)
-                    await set_triage_status(issue_record.id, "succeeded")
-                    return issue_record
-
-            await set_triage_status(
-                issue_record.id, "failed", "Triage workflow returned empty output."
+            issue_record.priority = triage_result.priority
+            issue_record.is_duplicate = triage_result.is_duplicate
+            issue_record.duplicate_issue_number = triage_result.duplicate_issue_number
+            issue_record.missing_information = triage_result.missing_information
+            issue_record.suggested_labels = triage_result.suggested_labels
+            issue_record.rationale = triage_result.rationale
+            issue_record.suggested_maintainer_response = (
+                triage_result.suggested_maintainer_response
             )
+            issue_record.triaged_at = datetime.datetime.utcnow()
+
+            db_session.add(issue_record)
+            db_session.commit()
+            db_session.refresh(issue_record)
+            await set_triage_status(issue_record.id, "succeeded")
             return issue_record
+
         except Exception as exc:
             logger.error(
-                "Error during triage for issue #%s (%s)",
+                "Error during triage for issue #%s (%s: %s)",
                 issue_number,
                 type(exc).__name__,
+                exc,
                 exc_info=True,
             )
             if issue_record is not None:

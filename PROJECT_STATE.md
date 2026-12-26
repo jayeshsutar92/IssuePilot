@@ -7,7 +7,7 @@
 
 ## 1. Project Snapshot
 - **Project:** IssuePilot — AI-powered GitHub Issue Triage Assistant
-- **Current Status:** Full-stack GitHub OAuth App migration complete (session cookie auth, Fernet token encryption, owner-scoped repository/issue routes, manual PAT removed, PostgreSQL schema synced); expanded unit tests and optional Groq migration remain pending.
+- **Current Status:** Full-stack GitHub OAuth App migration and pure async Groq (`openai/gpt-oss-120b`) triage pipeline migration complete (session cookie auth, Fernet token encryption, owner-scoped repository/issue routes, PostgreSQL schema synced, parallel `asyncio.gather()` Groq workflow); expanded unit tests remain pending.
 - **Live Deployment Targets:**
   - **Frontend (Vercel):** `https://issue-pilot-psi.vercel.app`
   - **Backend (Render):** `https://issuepilot.onrender.com`
@@ -18,14 +18,14 @@
 - **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, `next-themes` (`frontend/src/app/page.tsx`, `frontend/src/app/dashboard/page.tsx`)
 - **Backend:** FastAPI, SQLModel / SQLAlchemy, HTTPX (`backend/app/main.py`, `routers/`, `services/`)
 - **Data & Infra:** PostgreSQL 15 (`repositories`, `issue_triages` in `backend/app/models.py`), Redis 7 (provisioned in `docker-compose.yml` & `config.py`), Docker & Docker Compose
-- **AI & External APIs:** Google ADK (`Workflow`, `LlmAgent`, `JoinNode`, `InMemoryRunner`), Gemini 2.5 Flash (`gemini-2.5-flash`), GitHub REST API
+- **AI & External APIs:** Pure async Python + Groq SDK (`groq.AsyncGroq`, `openai/gpt-oss-120b`), `asyncio.gather()` parallel orchestration, GitHub REST API
 
 **High-Level Data Flow:**
 ```text
 GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/connect)
   -> FastAPI Router (validates request, persists initial row, dispatches BackgroundTasks)
-  -> Background Triage Service (opens isolated Session(engine), creates unique ADK session ID)
-  -> Google ADK Parallel DAG (initialize_state -> [duplicate_detector + missing_info_checker + label_priority_predictor] -> merge_analysis -> format_triage_summary)
+  -> Background Triage Service (opens isolated Session(engine), decrypts owner OAuth token)
+  -> Async Groq Triage Workflow (asyncio.gather: duplicate_detector + missing_info_checker + label_priority_predictor -> merge)
   -> PostgreSQL (repositories, issue_triages)
   -> FastAPI JSON API (jsonable_encoder + Cache-Control: no-store)
   -> Next.js Dashboard UI (KPI stats, filtered issue queue, priority badges, Copy Summary)
@@ -55,11 +55,9 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - [x] **Docker Compose & Env Wiring:** Forwarded `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`, `FRONTEND_URL`, `SESSION_JWT_SECRET`, `SESSION_JWT_EXPIRE_HOURS`, and `TOKEN_ENCRYPTION_KEY` to `backend` and passed `NEXT_PUBLIC_API_URL` via `frontend.build.args` in `docker-compose.yml` (with placeholders documented in `.env.example`).
 - [x] **Database Schema Sync (`repositories.owner_user_id`):** Added idempotent schema sync in `backend/app/database.py` (`create_db_and_tables`) and applied `owner_user_id` (`UUID NOT NULL REFERENCES users(id)`) plus `ix_repositories_owner_user_id` to the live PostgreSQL `repositories` table.
 - [x] **Backend OAuth Session Scoping & PAT Removal:** Added `get_current_user` (`issuepilot_session` cookie -> `verify_session_jwt` -> `User`) in `backend/app/security.py` (reused in `auth.py`, `repos.py`, `issues.py`), removed `pat` from `ConnectRepoRequest` (`repos.py`), scoped all repository/issue reads, deletes, and manual triage triggers strictly to `Repository.owner_user_id == current_user.id` (`404` / `403` on cross-user access), and updated `sync_repository_issues` (`services/sync.py`) to decrypt the owner's stored OAuth token inside an isolated `Session(engine)`.
-- [x] **Groq SDK Setup, Config & Structured Client:** Added `groq` dependency (`backend/requirements.txt`, `pyproject.toml`, `uv.lock`), added `GROQ_API_KEY` / `GROQ_MODEL` (`openai/gpt-oss-120b` default) in `backend/app/config.py`, `backend/.env.example`, and `docker-compose.yml`, removed required boot failure for missing Gemini keys (`main.py`), and created `backend/app/agent/groq_client.py` (`GroqClient` with `AsyncGroq`, timeouts, bounded exponential backoff for `429`/transient errors, and Pydantic JSON validation).
+- [x] **Pure Async Groq Triage Workflow (`openai/gpt-oss-120b`):** Replaced Google ADK / Gemini pipeline (`agent/agent.py`, `nodes.py`, `tools.py`, `services/triage.py`, removed `agent_runtime_app.py` and `google-adk`/`google-genai` dependencies from `pyproject.toml`/`uv.lock`) with concurrent `asyncio.gather()` execution via `GroqClient`, XML prompt-injection delimiters, degraded per-branch fault tolerance, and owner-decrypted GitHub OAuth token resolution for duplicate issue search.
 
 ### Pending / Not Yet Implemented
-- [ ] **Groq Triage Pipeline Migration:** Replacing Google ADK orchestration (`backend/app/agent/agent.py`, `nodes.py`, `tools.py`, `backend/app/services/triage.py`) with pure `GroqClient` execution remains pending.
-- [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 - [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 
 ---
@@ -94,12 +92,12 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 ---
 
 ## 5. Known Issues, Constraints & Next Steps
-- **Known Gaps:** `backend/tests/unit/test_dummy.py` is still a placeholder; `github_search_issues` in `backend/app/agent/tools.py` still reads global `GITHUB_PAT` during duplicate search rather than the repository owner's OAuth token, and production cross-origin cookies (`Vercel` <-> `Render`) require same-site proxy routing or `SameSite=None; Secure`.
-- **Quota & Cost Constraints:** Gemini API calls (`gemini-2.5-flash`) are subject to rate limits (`429 RESOURCE_EXHAUSTED`) and token costs; `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
+- **Known Gaps:** `backend/tests/unit/test_dummy.py` is still a placeholder; legacy `backend/tests/integration/test_agent*.py` still reference removed Google ADK classes; production cross-origin cookies (`Vercel` <-> `Render`) require same-site proxy routing or `SameSite=None; Secure`.
+- **Quota & Cost Constraints:** Groq API calls (`openai/gpt-oss-120b`) are subject to rate limits (`429`) and timeouts (handled via bounded backoff and sanitized status tracking in `GroqClient` / `triage.py`); `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
 - **Active Endpoints:** `/api/auth/*` (`github/login`, `github/callback`, `me`, `logout`), `/api/repos/*`, `/api/issues/*`, `/api/webhooks/github`.
 - **Prioritized Next Steps:**
   1. Replace `test_dummy.py` with comprehensive unit/security tests (and pass `--build-arg NEXT_PUBLIC_API_URL=...` for Docker frontend builds).
-  2. Wire same-site proxy or `SameSite=None; Secure` for cross-origin production cookies and pass owner OAuth token context to `github_search_issues` if needed.
+  2. Wire same-site proxy or `SameSite=None; Secure` for cross-origin production cookies.
 
 ---
 
