@@ -132,7 +132,7 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup():
     create_db_and_tables()
-    configure_ai_provider(fail_on_missing=settings.IS_PRODUCTION)
+    configure_ai_provider(fail_on_missing=False)
 
 
 # Include Routers

@@ -55,8 +55,10 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - [x] **Docker Compose & Env Wiring:** Forwarded `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`, `FRONTEND_URL`, `SESSION_JWT_SECRET`, `SESSION_JWT_EXPIRE_HOURS`, and `TOKEN_ENCRYPTION_KEY` to `backend` and passed `NEXT_PUBLIC_API_URL` via `frontend.build.args` in `docker-compose.yml` (with placeholders documented in `.env.example`).
 - [x] **Database Schema Sync (`repositories.owner_user_id`):** Added idempotent schema sync in `backend/app/database.py` (`create_db_and_tables`) and applied `owner_user_id` (`UUID NOT NULL REFERENCES users(id)`) plus `ix_repositories_owner_user_id` to the live PostgreSQL `repositories` table.
 - [x] **Backend OAuth Session Scoping & PAT Removal:** Added `get_current_user` (`issuepilot_session` cookie -> `verify_session_jwt` -> `User`) in `backend/app/security.py` (reused in `auth.py`, `repos.py`, `issues.py`), removed `pat` from `ConnectRepoRequest` (`repos.py`), scoped all repository/issue reads, deletes, and manual triage triggers strictly to `Repository.owner_user_id == current_user.id` (`404` / `403` on cross-user access), and updated `sync_repository_issues` (`services/sync.py`) to decrypt the owner's stored OAuth token inside an isolated `Session(engine)`.
+- [x] **Groq SDK Setup, Config & Structured Client:** Added `groq` dependency (`backend/requirements.txt`, `pyproject.toml`, `uv.lock`), added `GROQ_API_KEY` / `GROQ_MODEL` (`openai/gpt-oss-120b` default) in `backend/app/config.py`, `backend/.env.example`, and `docker-compose.yml`, removed required boot failure for missing Gemini keys (`main.py`), and created `backend/app/agent/groq_client.py` (`GroqClient` with `AsyncGroq`, timeouts, bounded exponential backoff for `429`/transient errors, and Pydantic JSON validation).
 
 ### Pending / Not Yet Implemented
+- [ ] **Groq Triage Pipeline Migration:** Replacing Google ADK orchestration (`backend/app/agent/agent.py`, `nodes.py`, `tools.py`, `backend/app/services/triage.py`) with pure `GroqClient` execution remains pending.
 - [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 - [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
 
@@ -70,7 +72,7 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
   - `ENVIRONMENT` (`development` by default; `production`/`prod` or Render `RENDER` enables production checks) and `SQL_ECHO` (`false` by default)
   - `REDIS_URL` (Redis connection string)
   - `GITHUB_PAT` (GitHub Personal Access Token; also accepted per-request in `/api/repos/connect`)
-  - `GEMINI_API_KEY` / `GOOGLE_API_KEY`
+  - `GROQ_API_KEY`, `GROQ_MODEL` (default `"openai/gpt-oss-120b"`; `GEMINI_API_KEY` / `GOOGLE_API_KEY` remain optional and are no longer required at boot)
   - `API_ACCESS_KEY` (required for `/api/repos` and `/api/issues` via `Authorization: Bearer <token>` or `X-API-Key`; fails closed with `503` if unset)
   - `GITHUB_WEBHOOK_SECRET` (fallback HMAC-SHA256 secret when `Repository.webhook_secret` is unset; fails closed with `403` if neither is set)
   - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`, `FRONTEND_URL`, `SESSION_JWT_SECRET`, `SESSION_JWT_EXPIRE_HOURS` (`168`), `TOKEN_ENCRYPTION_KEY` (GitHub OAuth & token/session crypto vars in `backend/app/config.py` and `backend/.env.example`; fail-fast error when `ENVIRONMENT=production` and required OAuth vars are missing/empty)

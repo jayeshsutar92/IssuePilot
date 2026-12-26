@@ -119,6 +119,10 @@ class Settings:
     GITHUB_PAT: str = os.getenv("GITHUB_PAT", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
     GOOGLE_API_KEY: str = os.getenv("GOOGLE_API_KEY", "").strip()
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "").strip()
+    GROQ_MODEL: str = (
+        os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b"
+    )
     API_ACCESS_KEY: str = os.getenv("API_ACCESS_KEY", "").strip()
     GITHUB_WEBHOOK_SECRET: str = os.getenv("GITHUB_WEBHOOK_SECRET", "").strip()
     GITHUB_CLIENT_ID: str = os.getenv("GITHUB_CLIENT_ID", "").strip()
