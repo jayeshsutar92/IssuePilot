@@ -7,7 +7,7 @@
 
 ## 1. Project Snapshot
 - **Project:** IssuePilot — AI-powered GitHub Issue Triage Assistant
-- **Current Status:** Full-stack GitHub OAuth App migration, pure async Groq (`openai/gpt-oss-120b`) triage pipeline migration, and backend Good First Issue Finder (deterministic scanner, Redis cache, batched Groq evaluator, `/api/good-first-issues` API routes) complete; frontend Good First Issue UI and expanded test coverage remain pending.
+- **Current Status:** Full-stack GitHub OAuth App migration, pure async Groq (`openai/gpt-oss-120b`) triage pipeline migration, backend Good First Issue Finder, and `/explore` frontend UI complete; client-side `/explore` category filtering and expanded test coverage remain pending.
 - **Live Deployment Targets:**
   - **Frontend (Vercel):** `https://issue-pilot-psi.vercel.app`
   - **Backend (Render):** `https://issuepilot.onrender.com`
@@ -60,8 +60,10 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 
 - [x] **Good First Issue Finder — Groq Evaluator & API Routes:** Added batched single-call Groq evaluator `evaluate_good_first_issues` (`backend/app/agent/good_first_issue.py`, shortlist capped at 20, XML `<untrusted_issue_title>`/`<untrusted_issue_body>` delimiters, filtering `Too Complex`, descending `beginner_score` sort, graceful fallback on Groq errors), evaluated Redis caching (`gfi:evaluated:{owner}:{name}` / per-user scope for private repos in `backend/app/services/good_first_issue.py`), and `backend/app/routers/good_first_issues.py` mounted under `/api/good-first-issues` (`POST /scan` with cookie auth + rate limit + repo access check; `GET /curated`) in `backend/app/main.py`.
 
+- [x] **Good First Issue Finder — Frontend `/explore` UI:** Added strict TypeScript types (`frontend/src/types/goodFirstIssue.ts`), credentialed API client (`frontend/src/lib/goodFirstIssues.ts`), auth-gated `/explore` page (`frontend/src/app/explore/page.tsx`) with repo scanner form, curated starter repos grid, and ranked issue cards (`beginner_score`, `category`, `is_labeled_gfi` badge, rationale, warning, safe GitHub link), plus **Explore GFI** / **Dashboard** navigation links in `dashboard/page.tsx` and `explore/page.tsx`.
+
 ### Pending / Not Yet Implemented
-- [ ] **Good First Issue Finder — Frontend UI:** Frontend view consuming `/api/good-first-issues/curated` and `/api/good-first-issues/scan` remains pending.
+- [ ] **Good First Issue Finder — Client-Side Category Filtering & Polish:** Interactive category filter pills and UI refinements on `/explore` remain pending.
 - [ ] **Expanded Automated Tests:** Continue expanding unit/API/security regression tests beyond `test_good_first_issue_scanner.py` and `test_good_first_issue_evaluator.py`.
 
 ---

@@ -465,6 +465,16 @@ ${response}`;
               </svg>
               <span>Triage Queue</span>
             </button>
+
+            <Link
+              href="/explore"
+              className="w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-all duration-200 text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800/50 hover:text-slate-900 dark:hover:text-zinc-200"
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+              </svg>
+              <span>Explore GFI</span>
+            </Link>
           </nav>
         </div>
 
@@ -496,7 +506,15 @@ ${response}`;
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col min-w-0 bg-slate-50 dark:bg-[#0B0C10] overflow-y-auto relative">
         <header className="h-16 border-b border-slate-200 dark:border-zinc-800/60 flex justify-between items-center px-8 shrink-0 bg-slate-50/80 dark:bg-[#0B0C10]/80 backdrop-blur sticky top-0 z-10">
-          <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white capitalize">{activeTab} Overview</h2>
+          <div className="flex items-center space-x-4">
+            <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white capitalize">{activeTab} Overview</h2>
+            <Link
+              href="/explore"
+              className="px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors"
+            >
+              Explore GFI
+            </Link>
+          </div>
           <div className="flex items-center space-x-3 text-xs text-slate-500 dark:text-zinc-500 font-mono">
             <ThemeToggle />
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
