@@ -24,12 +24,12 @@ class MaxBodySizeMiddleware:
         self.app = app
         self.max_bytes = max_bytes
 
-    async def _send_413(self, send: Send) -> None:
-        body = json.dumps({"detail": "Payload Too Large"}).encode("utf-8")
+    async def _send_error(self, send: Send, status_code: int, detail: str) -> None:
+        body = json.dumps({"detail": detail}).encode("utf-8")
         await send(
             {
                 "type": "http.response.start",
-                "status": status.HTTP_413_CONTENT_TOO_LARGE,
+                "status": status_code,
                 "headers": [
                     (b"content-type", b"application/json"),
                     (b"content-length", str(len(body)).encode("ascii")),
@@ -47,11 +47,28 @@ class MaxBodySizeMiddleware:
         raw_length = headers.get(b"content-length")
         if raw_length is not None:
             try:
-                if int(raw_length) > self.max_bytes:
-                    await self._send_413(send)
-                    return
-            except ValueError:
-                pass
+                length_text = raw_length.decode("ascii").strip()
+            except UnicodeDecodeError:
+                await self._send_error(
+                    send,
+                    status.HTTP_400_BAD_REQUEST,
+                    "Invalid Content-Length header.",
+                )
+                return
+            if not length_text.isdigit():
+                await self._send_error(
+                    send,
+                    status.HTTP_400_BAD_REQUEST,
+                    "Invalid Content-Length header.",
+                )
+                return
+            if int(length_text) > self.max_bytes:
+                await self._send_error(
+                    send,
+                    status.HTTP_413_CONTENT_TOO_LARGE,
+                    "Payload Too Large",
+                )
+                return
 
         received_bytes = 0
         response_started = False
@@ -75,7 +92,11 @@ class MaxBodySizeMiddleware:
             await self.app(scope, limited_receive, tracked_send)
         except _PayloadTooLargeError:
             if not response_started:
-                await self._send_413(send)
+                await self._send_error(
+                    send,
+                    status.HTTP_413_CONTENT_TOO_LARGE,
+                    "Payload Too Large",
+                )
 
 
 # Initialize FastAPI App

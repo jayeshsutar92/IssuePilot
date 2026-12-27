@@ -77,7 +77,11 @@ async def connect_repository(
     try:
         client = GitHubClient(pat=decrypted_token)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        logger.warning("Invalid GitHub token during repo connect (%s).", type(exc).__name__)
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid repository or authentication configuration.",
+        ) from exc
 
     try:
         safe_owner = quote(request.owner, safe="")
@@ -163,9 +167,16 @@ async def connect_repository(
 
 @router.get("", response_model=List[RepoResponse])
 async def list_repositories(
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    await enforce_rate_limit(
+        request,
+        scope="repos_list",
+        resource_id=str(current_user.id),
+        max_requests=60,
+    )
     return (
         db.query(Repository)
         .filter(Repository.owner_user_id == current_user.id)

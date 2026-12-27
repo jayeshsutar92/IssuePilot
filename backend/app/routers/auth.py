@@ -334,10 +334,17 @@ async def github_callback(
 
 @router.get("/me", response_model=AuthUserResponse)
 async def get_current_user_profile(
+    request: Request,
     response: Response,
     current_user: User = Depends(get_current_user),
 ):
     """Return safe profile details for the currently authenticated user."""
+    await enforce_rate_limit(
+        request,
+        scope="auth_me",
+        resource_id=str(current_user.id),
+        max_requests=60,
+    )
     response.headers["Cache-Control"] = "no-store"
     return AuthUserResponse(
         id=current_user.id,

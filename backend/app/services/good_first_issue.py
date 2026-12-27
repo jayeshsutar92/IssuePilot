@@ -332,6 +332,30 @@ async def _write_cached_evaluated(
         )
 
 
+async def get_cached_good_first_issues(
+    owner: str,
+    name: str,
+    *,
+    max_issues: int = 30,
+    user_scope: str | None = None,
+) -> list[GoodFirstIssueItem] | None:
+    """Return cached GFI results for the caller's private scope or verified public repos."""
+    clean_owner = _validate_repo_segment(owner, "owner")
+    clean_name = _validate_repo_segment(name, "name")
+    bounded_max = max(5, min(int(max_issues), 100))
+
+    if user_scope:
+        user_key = build_evaluated_cache_key(
+            clean_owner, clean_name, cache_scope=user_scope
+        )
+        scoped_hit = await _read_cached_evaluated(user_key, bounded_max)
+        if scoped_hit is not None:
+            return scoped_hit
+
+    public_key = build_evaluated_cache_key(clean_owner, clean_name, cache_scope=None)
+    return await _read_cached_evaluated(public_key, bounded_max)
+
+
 async def find_good_first_issues(
     owner: str,
     name: str,

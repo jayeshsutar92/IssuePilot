@@ -1,7 +1,6 @@
 import asyncio
 import datetime
 import hashlib
-import hmac
 import ipaddress
 import logging
 import math
@@ -13,7 +12,7 @@ from typing import Any, Optional
 import jwt
 import redis.asyncio as aioredis
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 from redis.exceptions import RedisError
 from sqlmodel import Session
 
@@ -284,37 +283,6 @@ def _enforce_memory_rate_limit(key: str, max_requests: int, window: int) -> None
             while len(_memory_rate_limits) > _MEMORY_RATE_LIMIT_MAX_KEYS:
                 oldest_key = next(iter(_memory_rate_limits))
                 _memory_rate_limits.pop(oldest_key, None)
-
-
-async def require_api_auth(
-    authorization: Optional[str] = Header(default=None),
-    x_api_key: Optional[str] = Header(default=None),
-) -> None:
-    """Fail-closed API key authentication via Authorization Bearer or X-API-Key."""
-    expected_key = settings.API_ACCESS_KEY
-    if not expected_key:
-        logger.error("API_ACCESS_KEY is not configured; denying protected API request.")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="API authentication is not configured.",
-        )
-
-    provided_key: Optional[str] = None
-    if authorization:
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() == "bearer" and token.strip():
-            provided_key = token.strip()
-    elif x_api_key and x_api_key.strip():
-        provided_key = x_api_key.strip()
-
-    if not provided_key or not hmac.compare_digest(
-        provided_key.encode("utf-8"), expected_key.encode("utf-8")
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Unauthorized",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
 
 
 async def enforce_rate_limit(

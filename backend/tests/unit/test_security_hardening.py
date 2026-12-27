@@ -16,7 +16,8 @@ from app.main import app
 from app.models import User
 from app.routers.auth import _is_cookie_secure
 from app.routers.repos import ConnectRepoRequest
-from app.schemas.good_first_issue import CandidateGoodFirstIssue
+from app.schemas.good_first_issue import CandidateGoodFirstIssue, GoodFirstIssueItem
+from app import security as app_security
 from app.security import (
     SESSION_COOKIE_NAME,
     _memory_rate_limits,
@@ -299,3 +300,119 @@ def test_connect_repo_request_rejects_dot_segments(
             assert resp.status_code == 422
     finally:
         app.dependency_overrides.clear()
+
+
+def test_malformed_and_negative_content_length_rejected_with_400() -> None:
+    client = TestClient(app)
+    for bad_length in ("abc", "-5", "+10", "1_0"):
+        resp = client.post(
+            "/api/good-first-issues/curated",
+            headers={"Content-Length": bad_length},
+        )
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Invalid Content-Length header."
+
+
+def test_repos_connect_sanitizes_value_error_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "SESSION_JWT_SECRET", "unit_test_jwt_secret_value_12345")
+    user_id = uuid.uuid4()
+    token = create_session_jwt(user_id)
+    fake_user = User(
+        id=user_id,
+        github_id=22222,
+        username="octo",
+        avatar_url=None,
+        encrypted_github_token="cipher",
+    )
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.first.return_value = fake_user
+
+    def override_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        with (
+            patch("app.security._get_redis_client", return_value=None),
+            patch("app.routers.repos.decrypt_token", return_value="non_ascii_✓_token"),
+        ):
+            client = TestClient(app)
+            resp = client.post(
+                "/api/repos/connect",
+                json={"owner": "octocat", "name": "hello-world"},
+                cookies={SESSION_COOKIE_NAME: token},
+            )
+            assert resp.status_code == 400
+            assert resp.json()["detail"] == "Invalid repository or authentication configuration."
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gfi_scan_cache_hit_skips_github_api_and_curated_is_rate_limited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "SESSION_JWT_SECRET", "unit_test_jwt_secret_value_12345")
+    _memory_rate_limits.clear()
+
+    cached_item = GoodFirstIssueItem(
+        issue_number=7,
+        title="Cached starter issue",
+        url="https://github.com/octocat/hello-world/issues/7",
+        labels=["good first issue"],
+        category="Docs",
+        beginner_score=9,
+        why_good_first_issue="Ready from cache.",
+        watch_out_for=None,
+        is_labeled_gfi=True,
+    )
+    user_id = uuid.uuid4()
+    token = create_session_jwt(user_id)
+    fake_user = User(
+        id=user_id,
+        github_id=33333,
+        username="octo",
+        avatar_url=None,
+        encrypted_github_token="cipher",
+    )
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.first.return_value = fake_user
+
+    def override_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        with (
+            patch("app.security._get_redis_client", return_value=None),
+            patch(
+                "app.routers.good_first_issues.get_cached_good_first_issues",
+                new=AsyncMock(return_value=[cached_item]),
+            ),
+            patch("app.routers.good_first_issues.GitHubClient") as mock_gh,
+        ):
+            client = TestClient(app)
+            resp = client.post(
+                "/api/good-first-issues/scan",
+                json={"owner": "octocat", "name": "hello-world"},
+                cookies={SESSION_COOKIE_NAME: token},
+            )
+            assert resp.status_code == 200
+            assert resp.json()[0]["issue_number"] == 7
+            mock_gh.assert_not_called()
+
+        # Curated read endpoint uses rate limiting cleanly
+        client = TestClient(app)
+        with patch("app.security._get_redis_client", return_value=None):
+            for _ in range(60):
+                ok_resp = client.get("/api/good-first-issues/curated")
+                assert ok_resp.status_code == 200
+            limited_resp = client.get("/api/good-first-issues/curated")
+            assert limited_resp.status_code == 429
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_legacy_require_api_auth_removed() -> None:
+    assert not hasattr(app_security, "require_api_auth")

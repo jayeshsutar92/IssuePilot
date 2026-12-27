@@ -13,6 +13,7 @@ from app.services.github import GitHubClient
 from app.services.good_first_issue import (
     GoodFirstIssueScanError,
     find_good_first_issues,
+    get_cached_good_first_issues,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,11 @@ async def _verify_repo_access_and_scope(
     try:
         client = GitHubClient(pat=github_token)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("Invalid GitHub token for repository lookup (%s).", type(exc).__name__)
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid repository or authentication configuration.",
+        ) from exc
 
     try:
         safe_owner = quote(owner, safe="")
@@ -114,8 +119,9 @@ async def _verify_repo_access_and_scope(
 
 
 @router.get("/curated", response_model=list[CuratedRepoItem])
-async def get_curated_good_first_issue_repos() -> list[CuratedRepoItem]:
+async def get_curated_good_first_issue_repos(request: Request) -> list[CuratedRepoItem]:
     """Return static curated open-source starter repositories for immediate exploration."""
+    await enforce_rate_limit(request, scope="gfi_curated", max_requests=60)
     return _CURATED_REPOS
 
 
@@ -135,6 +141,15 @@ async def scan_good_first_issues(
         resource_id=f"{current_user.id}:{request.owner}/{request.name}".lower(),
         max_requests=settings.RATE_LIMIT_GFI_SCAN_MAX,
     )
+
+    cached = await get_cached_good_first_issues(
+        request.owner,
+        request.name,
+        max_issues=request.max_issues,
+        user_scope=f"user:{current_user.id}",
+    )
+    if cached is not None:
+        return cached
 
     try:
         decrypted_token = decrypt_token(current_user.encrypted_github_token)
@@ -161,7 +176,11 @@ async def scan_good_first_issues(
             cache_scope=cache_scope,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("Invalid GFI scan parameters (%s).", type(exc).__name__)
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid repository scan parameters.",
+        ) from exc
     except GoodFirstIssueScanError as exc:
         raise HTTPException(
             status_code=502,

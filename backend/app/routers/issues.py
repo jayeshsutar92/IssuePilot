@@ -49,12 +49,19 @@ def _get_owned_issue(
 
 @router.get("", response_model=List[IssueTriage])
 async def list_issues(
+    request: Request,
     repo_id: Optional[uuid.UUID] = None,
     priority: Optional[PriorityEnum] = None,
     is_duplicate: Optional[bool] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    await enforce_rate_limit(
+        request,
+        scope="issues_list",
+        resource_id=str(current_user.id),
+        max_requests=60,
+    )
     query = (
         db.query(IssueTriage)
         .join(Repository, IssueTriage.repo_id == Repository.id)
@@ -88,10 +95,17 @@ async def list_issues(
 @router.get("/{issue_id}", response_model=IssueTriage)
 async def get_issue_details(
     issue_id: uuid.UUID,
+    request: Request,
     response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    await enforce_rate_limit(
+        request,
+        scope="issue_read",
+        resource_id=f"{current_user.id}:{issue_id}",
+        max_requests=120,
+    )
     response.headers["Cache-Control"] = "no-store"
     issue, _ = _get_owned_issue(db, issue_id, current_user.id)
     return issue
@@ -100,10 +114,17 @@ async def get_issue_details(
 @router.get("/{issue_id}/status", response_model=TriageStatusResponse)
 async def get_issue_triage_status(
     issue_id: uuid.UUID,
+    request: Request,
     response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    await enforce_rate_limit(
+        request,
+        scope="issue_read",
+        resource_id=f"{current_user.id}:{issue_id}",
+        max_requests=120,
+    )
     response.headers["Cache-Control"] = "no-store"
     issue, _ = _get_owned_issue(db, issue_id, current_user.id)
 

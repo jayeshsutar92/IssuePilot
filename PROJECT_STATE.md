@@ -66,6 +66,8 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 
 - [x] **Medium-Severity Security Audit Remediations:** Verified GitHub webhook HMAC-SHA256 signatures strictly before JSON decoding or DB lookups (`webhooks.py`) and generated per-repo `webhook_secret` via `secrets.token_hex(32)` (`repos.py`); narrowed OAuth scope to `read:user public_repo`, shortened default `SESSION_JWT_EXPIRE_HOURS` to `24`, and added Redis `jti` JWT revocation on `/api/auth/logout` (`auth.py`, `security.py`, `config.py`); removed silent `settings.GITHUB_PAT` fallback in `GitHubClient` (`github.py`, `tools.py`, `triage.py`); truncated triage `issue_body` (`_MAX_ISSUE_BODY_CHARS=5000` in `nodes.py`), capped initial sync triage fan-out (`_MAX_TRIAGE_ISSUES_PER_SYNC=15` in `sync.py`), and sanitized triage failure logging (`triage.py`); rejected `.`/`..` segments in `ConnectRepoRequest`, URL-encoded `github.py` paths, restricted GitHub avatar hosts (`isTrustedGitHubAvatarUrl`), and added `Content-Security-Policy` headers in `frontend/next.config.ts`.
 
+- [x] **Low-Severity Security Audit & Cleanup Remediations:** Sanitized `ValueError` HTTP `400` responses (`repos.py`, `good_first_issues.py`), added `enforce_rate_limit()` coverage across read endpoints (`/api/auth/me`, `/api/repos`, `/api/issues`, `/api/issues/{id}`, `/api/issues/{id}/status`, `/api/good-first-issues/curated`), avoided extra GitHub metadata calls on cached `/api/good-first-issues/scan` hits via `get_cached_good_first_issues`, rejected malformed/negative `Content-Length` headers with `400` in `MaxBodySizeMiddleware` (`main.py`), removed dead `require_api_auth` (`security.py`), and removed unused `GITHUB_PAT`/`GEMINI_API_KEY`/`API_ACCESS_KEY` forwards from `docker-compose.yml`.
+
 ### Pending / Not Yet Implemented
 - [ ] **Good First Issue Finder — Client-Side Category Filtering & Polish:** Interactive category filter pills and UI refinements on `/explore` remain pending.
 - [ ] **Expanded Automated Tests:** Continue expanding unit/API/security regression tests beyond `test_good_first_issue_scanner.py` and `test_good_first_issue_evaluator.py`.
@@ -102,7 +104,7 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 ---
 
 ## 5. Known Issues, Constraints & Next Steps
-- **Known Gaps:** `backend/tests/unit/test_dummy.py` is still a placeholder; legacy `backend/tests/integration/test_agent*.py` still reference removed Google ADK classes; Low-severity audit items remain queued next.
+- **Known Gaps:** `backend/tests/unit/test_dummy.py` is still a placeholder; legacy `backend/tests/integration/test_agent*.py` still reference removed Google ADK classes; all High, Medium, and Low security audit remediations are complete.
 - **Quota & Cost Constraints:** Groq API calls (`openai/gpt-oss-120b`) are subject to rate limits (`429`) and timeouts (handled via bounded backoff and sanitized status tracking in `GroqClient` / `triage.py`); `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
 - **Active Endpoints:** `/api/auth/*` (`github/login`, `github/callback`, `me`, `logout`), `/api/repos/*`, `/api/issues/*`, `/api/webhooks/github`, `/api/good-first-issues/*` (`scan`, `curated`).
 - **Prioritized Next Steps:**
