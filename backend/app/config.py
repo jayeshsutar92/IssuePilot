@@ -1,6 +1,7 @@
 import logging
 import os
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -68,8 +69,15 @@ def validate_database_url(db_url: str, is_production: bool) -> None:
         )
 
 
+def _parse_cookie_samesite(raw: str) -> Literal["lax", "strict", "none"]:
+    cleaned = raw.strip().lower()
+    if cleaned in {"lax", "strict", "none"}:
+        return cleaned  # type: ignore[return-value]
+    return "lax"
+
+
 def validate_oauth_settings(
-    environment: str,
+    is_production: bool,
     github_client_id: str,
     github_client_secret: str,
     github_oauth_redirect_uri: str,
@@ -77,8 +85,8 @@ def validate_oauth_settings(
     session_jwt_secret: str,
     token_encryption_key: str,
 ) -> None:
-    """Fail fast when ENVIRONMENT=production and required GitHub OAuth / crypto env vars are missing."""
-    if environment != "production":
+    """Fail fast in production when required GitHub OAuth / crypto env vars are missing."""
+    if not is_production:
         return
     required = {
         "GITHUB_CLIENT_ID": github_client_id,
@@ -91,7 +99,7 @@ def validate_oauth_settings(
     missing = [name for name, value in required.items() if not value]
     if missing:
         raise RuntimeError(
-            f"Missing required OAuth configuration for ENVIRONMENT=production: {', '.join(missing)}"
+            f"Missing required OAuth configuration in production mode: {', '.join(missing)}"
         )
 
 
@@ -141,11 +149,21 @@ class Settings:
     RATE_LIMIT_WEBHOOK_MAX: int = int(os.getenv("RATE_LIMIT_WEBHOOK_MAX", "60"))
     RATE_LIMIT_TRIAGE_MAX: int = int(os.getenv("RATE_LIMIT_TRIAGE_MAX", "20"))
     RATE_LIMIT_GFI_SCAN_MAX: int = int(os.getenv("RATE_LIMIT_GFI_SCAN_MAX", "10"))
+    TRUST_PROXY_HEADERS: bool = (
+        os.getenv("TRUST_PROXY_HEADERS", "true" if IS_PRODUCTION else "false")
+        .strip()
+        .lower()
+        in {"1", "true", "yes", "on"}
+    )
+    TRUSTED_PROXY_HOPS: int = max(1, int(os.getenv("TRUSTED_PROXY_HOPS", "1")))
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = _parse_cookie_samesite(
+        os.getenv("COOKIE_SAMESITE", "lax")
+    )
 
     def __init__(self) -> None:
         validate_database_url(self.DATABASE_URL, self.IS_PRODUCTION)
         validate_oauth_settings(
-            environment=self.ENVIRONMENT,
+            is_production=self.IS_PRODUCTION,
             github_client_id=self.GITHUB_CLIENT_ID,
             github_client_secret=self.GITHUB_CLIENT_SECRET,
             github_oauth_redirect_uri=self.GITHUB_OAUTH_REDIRECT_URI,

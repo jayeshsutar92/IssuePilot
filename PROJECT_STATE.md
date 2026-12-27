@@ -62,6 +62,8 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 
 - [x] **Good First Issue Finder — Frontend `/explore` UI:** Added strict TypeScript types (`frontend/src/types/goodFirstIssue.ts`), credentialed API client (`frontend/src/lib/goodFirstIssues.ts`), auth-gated `/explore` page (`frontend/src/app/explore/page.tsx`) with repo scanner form, curated starter repos grid, and ranked issue cards (`beginner_score`, `category`, `is_labeled_gfi` badge, rationale, warning, safe GitHub link), plus **Explore GFI** / **Dashboard** navigation links in `dashboard/page.tsx` and `explore/page.tsx`.
 
+- [x] **High-Severity Security Audit Remediations:** Hardened `get_client_ip()` against spoofable `X-Forwarded-For[0]` headers (`TRUST_PROXY_HEADERS` / rightmost hop parsing via `ipaddress`), added bounded thread-safe in-memory fallback throttling in `enforce_rate_limit()` when Redis is unavailable (`backend/app/security.py`), aligned `_is_cookie_secure()` and `validate_oauth_settings()` on `settings.IS_PRODUCTION` with configurable `COOKIE_SAMESITE` (`config.py`, `routers/auth.py`), added `/api/:path*` same-site rewrite proxy in `frontend/next.config.ts`, and neutralized XML delimiter/attribute breakout via `escape_untrusted_xml()` across `nodes.py` and `agent/good_first_issue.py` (verified in `backend/tests/unit/test_security_hardening.py`).
+
 ### Pending / Not Yet Implemented
 - [ ] **Good First Issue Finder — Client-Side Category Filtering & Polish:** Interactive category filter pills and UI refinements on `/explore` remain pending.
 - [ ] **Expanded Automated Tests:** Continue expanding unit/API/security regression tests beyond `test_good_first_issue_scanner.py` and `test_good_first_issue_evaluator.py`.
@@ -81,7 +83,7 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
   - `GITHUB_WEBHOOK_SECRET` (fallback HMAC-SHA256 secret when `Repository.webhook_secret` is unset; fails closed with `403` if neither is set)
   - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`, `FRONTEND_URL`, `SESSION_JWT_SECRET`, `SESSION_JWT_EXPIRE_HOURS` (`168`), `TOKEN_ENCRYPTION_KEY` (GitHub OAuth & token/session crypto vars in `backend/app/config.py` and `backend/.env.example`; fail-fast error when `ENVIRONMENT=production` and required OAuth vars are missing/empty)
   - `ALLOWED_ORIGINS` (comma-separated explicit origins; defaults to `http://localhost:3000,https://issue-pilot-psi.vercel.app`)
-  - Optional tuning vars: `MAX_REQUEST_BODY_BYTES` (`1048576`), `RATE_LIMIT_WINDOW_SECONDS` (`60`), `RATE_LIMIT_CONNECT_MAX` (`10`), `RATE_LIMIT_WEBHOOK_MAX` (`60`), `RATE_LIMIT_TRIAGE_MAX` (`20`)
+  - Optional tuning vars: `MAX_REQUEST_BODY_BYTES` (`1048576`), `RATE_LIMIT_WINDOW_SECONDS` (`60`), `RATE_LIMIT_CONNECT_MAX` (`10`), `RATE_LIMIT_WEBHOOK_MAX` (`60`), `RATE_LIMIT_TRIAGE_MAX` (`20`), `RATE_LIMIT_GFI_SCAN_MAX` (`10`), `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_HOPS` (`1`), `COOKIE_SAMESITE` (`lax`; forces `Secure=True` if set to `none`)
   - Optional GCP/Vertex vars: `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` (set to `"global"` in Vertex fallback), `LOGS_BUCKET_NAME`
 - **Key Precedence Rule (`backend/app/config.py`, `backend/app/agent/agent.py`):**
   - `GEMINI_API_KEY` takes explicit precedence over `GOOGLE_API_KEY` (with a warning logged without secrets if both differ); either sets `GOOGLE_GENAI_USE_VERTEXAI="False"`.
@@ -98,7 +100,7 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 ---
 
 ## 5. Known Issues, Constraints & Next Steps
-- **Known Gaps:** `backend/tests/unit/test_dummy.py` is still a placeholder; legacy `backend/tests/integration/test_agent*.py` still reference removed Google ADK classes; production cross-origin cookies (`Vercel` <-> `Render`) require same-site proxy routing or `SameSite=None; Secure`.
+- **Known Gaps:** `backend/tests/unit/test_dummy.py` is still a placeholder; legacy `backend/tests/integration/test_agent*.py` still reference removed Google ADK classes; Medium/Low security audit items (webhook signature ordering, OAuth scope narrowing, `GITHUB_PAT` fallback removal, `ConnectRepoRequest` dot-segment check, frontend CSP) remain queued next.
 - **Quota & Cost Constraints:** Groq API calls (`openai/gpt-oss-120b`) are subject to rate limits (`429`) and timeouts (handled via bounded backoff and sanitized status tracking in `GroqClient` / `triage.py`); `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
 - **Active Endpoints:** `/api/auth/*` (`github/login`, `github/callback`, `me`, `logout`), `/api/repos/*`, `/api/issues/*`, `/api/webhooks/github`, `/api/good-first-issues/*` (`scan`, `curated`).
 - **Prioritized Next Steps:**

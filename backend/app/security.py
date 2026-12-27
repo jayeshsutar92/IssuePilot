@@ -1,8 +1,10 @@
 import asyncio
 import datetime
 import hmac
+import ipaddress
 import logging
 import math
+import threading
 import time
 import uuid
 from typing import Optional
@@ -23,6 +25,10 @@ logger = logging.getLogger(__name__)
 SESSION_COOKIE_NAME = "issuepilot_session"
 _redis_client: Optional[aioredis.Redis] = None
 _redis_loop: Optional[asyncio.AbstractEventLoop] = None
+_memory_rate_limits: dict[str, list[float]] = {}
+_memory_rate_limit_lock = threading.Lock()
+_MEMORY_RATE_LIMIT_MAX_KEYS = 10_000
+_warned_redis_rate_limit = False
 
 
 def _get_fernet() -> Fernet:
@@ -144,16 +150,73 @@ def _get_redis_client() -> Optional[aioredis.Redis]:
     return _redis_client
 
 
+def _is_trusted_proxy_peer(peer_host: Optional[str]) -> bool:
+    """Return True when peer_host is a private/loopback reverse proxy address."""
+    if not peer_host:
+        return False
+    try:
+        ip = ipaddress.ip_address(peer_host.strip())
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
 def get_client_ip(request: Request) -> str:
-    """Extract caller IP from X-Forwarded-For or socket client host."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        first_ip = forwarded.split(",")[0].strip()
-        if first_ip:
-            return first_ip
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
+    """Resolve caller IP safely, ignoring spoofable leftmost X-Forwarded-For entries."""
+    peer_host = request.client.host.strip() if request.client and request.client.host else ""
+
+    if settings.TRUST_PROXY_HEADERS and (
+        settings.IS_PRODUCTION or _is_trusted_proxy_peer(peer_host)
+    ):
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            valid_ips: list[str] = []
+            for raw_entry in forwarded.split(","):
+                candidate = raw_entry.strip()
+                if not candidate:
+                    continue
+                try:
+                    ipaddress.ip_address(candidate)
+                    valid_ips.append(candidate)
+                except ValueError:
+                    continue
+            if valid_ips:
+                hop_index = max(0, len(valid_ips) - settings.TRUSTED_PROXY_HOPS)
+                return valid_ips[hop_index]
+
+    return peer_host or "unknown"
+
+
+def _enforce_memory_rate_limit(key: str, max_requests: int, window: int) -> None:
+    """Thread-safe bounded in-memory sliding-window limiter used when Redis is unavailable."""
+    now = time.monotonic()
+    window_start = now - window
+
+    with _memory_rate_limit_lock:
+        timestamps = [ts for ts in _memory_rate_limits.get(key, []) if ts > window_start]
+        if len(timestamps) >= max_requests:
+            _memory_rate_limits[key] = timestamps
+            retry_after = max(1, math.ceil(timestamps[0] + window - now))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Rate limit exceeded. Please try again later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        timestamps.append(now)
+        _memory_rate_limits[key] = timestamps
+
+        if len(_memory_rate_limits) > _MEMORY_RATE_LIMIT_MAX_KEYS:
+            expired_keys = [
+                k
+                for k, v in _memory_rate_limits.items()
+                if not v or v[-1] <= window_start
+            ]
+            for expired in expired_keys:
+                _memory_rate_limits.pop(expired, None)
+            while len(_memory_rate_limits) > _MEMORY_RATE_LIMIT_MAX_KEYS:
+                oldest_key = next(iter(_memory_rate_limits))
+                _memory_rate_limits.pop(oldest_key, None)
 
 
 async def require_api_auth(
@@ -194,15 +257,20 @@ async def enforce_rate_limit(
     resource_id: Optional[str] = None,
     window_seconds: Optional[int] = None,
 ) -> None:
-    """Enforce Redis sliding-window rate limiting with graceful local fallback."""
-    client = _get_redis_client()
-    if client is None:
-        return
-
+    """Enforce Redis sliding-window rate limiting with bounded in-memory fallback."""
+    global _warned_redis_rate_limit
     window = window_seconds or settings.RATE_LIMIT_WINDOW_SECONDS
     client_ip = get_client_ip(request)
     resource_part = resource_id or "global"
     key = f"ratelimit:{scope}:{client_ip}:{resource_part}"
+
+    client = _get_redis_client()
+    if client is None:
+        if not _warned_redis_rate_limit:
+            logger.warning("Redis rate limiter not configured; using in-memory fallback.")
+            _warned_redis_rate_limit = True
+        _enforce_memory_rate_limit(key, max_requests, window)
+        return
 
     now = time.time()
     window_start = now - window
@@ -232,4 +300,10 @@ async def enforce_rate_limit(
     except HTTPException:
         raise
     except (RedisError, OSError, RuntimeError) as exc:
-        logger.warning("Redis rate limiter unavailable (%s); degrading safely.", type(exc).__name__)
+        if not _warned_redis_rate_limit:
+            logger.warning(
+                "Redis rate limiter unavailable (%s); using in-memory fallback.",
+                type(exc).__name__,
+            )
+            _warned_redis_rate_limit = True
+        _enforce_memory_rate_limit(key, max_requests, window)

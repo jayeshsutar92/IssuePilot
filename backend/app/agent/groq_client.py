@@ -1,4 +1,5 @@
 import asyncio
+import html
 import json
 import logging
 import random
@@ -19,6 +20,11 @@ _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 class GroqClientError(RuntimeError):
     """Sanitized error raised when Groq inference fails or returns invalid structured output."""
+
+
+def escape_untrusted_xml(value: object) -> str:
+    """Escape XML/HTML special characters (<, >, &, \", ') in untrusted content."""
+    return html.escape(str(value), quote=True)
 
 
 def _strip_json_fences(raw_text: str) -> str:

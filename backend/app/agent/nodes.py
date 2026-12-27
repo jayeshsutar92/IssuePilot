@@ -1,7 +1,7 @@
 import json
 import logging
 
-from app.agent.groq_client import GroqClient
+from app.agent.groq_client import GroqClient, escape_untrusted_xml
 from app.agent.schemas import (
     DuplicateCheckResult,
     LabelPriorityResult,
@@ -57,8 +57,8 @@ _LABEL_PRIORITY_SYSTEM_PROMPT = (
 
 
 def _format_untrusted_issue(issue_title: str, issue_body: str) -> str:
-    safe_title = issue_title or "Untitled"
-    safe_body = issue_body or "No description provided."
+    safe_title = escape_untrusted_xml(issue_title or "Untitled")
+    safe_body = escape_untrusted_xml(issue_body or "No description provided.")
     return (
         f"<untrusted_issue_title>\n{safe_title}\n</untrusted_issue_title>\n"
         f"<untrusted_issue_body>\n{safe_body}\n</untrusted_issue_body>"
@@ -96,10 +96,10 @@ async def run_duplicate_detector(
     ]
 
     user_prompt = (
-        f"Repository: {repo_owner}/{repo_name}\n"
+        f"Repository: {escape_untrusted_xml(repo_owner)}/{escape_untrusted_xml(repo_name)}\n"
         f"{_format_untrusted_issue(issue_title, issue_body)}\n\n"
         f"<untrusted_candidate_issues>\n"
-        f"{json.dumps(candidates, ensure_ascii=False)}\n"
+        f"{escape_untrusted_xml(json.dumps(candidates, ensure_ascii=False))}\n"
         f"</untrusted_candidate_issues>"
     )
 

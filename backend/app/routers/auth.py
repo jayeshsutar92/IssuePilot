@@ -46,7 +46,7 @@ class LogoutResponse(BaseModel):
 
 
 def _is_cookie_secure() -> bool:
-    return settings.ENVIRONMENT == "production"
+    return settings.IS_PRODUCTION or settings.COOKIE_SAMESITE == "none"
 
 
 def _sign_state_cookie(state: str) -> Optional[str]:
@@ -316,7 +316,7 @@ async def github_callback(
         value=session_jwt,
         max_age=settings.SESSION_JWT_EXPIRE_HOURS * 3600,
         httponly=True,
-        samesite="lax",
+        samesite=settings.COOKIE_SAMESITE,
         secure=secure_cookie,
         path="/",
     )
@@ -352,7 +352,7 @@ async def logout(response: Response):
         key=_SESSION_COOKIE_NAME,
         path="/",
         httponly=True,
-        samesite="lax",
+        samesite=settings.COOKIE_SAMESITE,
         secure=_is_cookie_secure(),
     )
     return LogoutResponse(message="Logged out successfully.")

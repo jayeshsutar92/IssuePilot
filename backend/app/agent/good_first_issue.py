@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.agent.groq_client import GroqClient, GroqClientError
+from app.agent.groq_client import GroqClient, GroqClientError, escape_untrusted_xml
 from app.schemas.good_first_issue import CandidateGoodFirstIssue, GoodFirstIssueItem
 
 logger = logging.getLogger(__name__)
@@ -63,13 +63,19 @@ def _format_batched_candidates_prompt(candidates: list[CandidateGoodFirstIssue])
         f"Evaluate all {len(candidates)} candidate issues below and return one evaluation object per issue_number."
     ]
     for candidate in candidates:
-        labels_json = json.dumps(candidate.labels, ensure_ascii=False)
+        labels_json = escape_untrusted_xml(
+            json.dumps(candidate.labels, ensure_ascii=False)
+        )
+        safe_title = escape_untrusted_xml(candidate.title)
+        safe_body = escape_untrusted_xml(
+            candidate.body_preview or "No description provided."
+        )
         blocks.append(
             f'<candidate_issue number="{candidate.issue_number}" '
             f'is_labeled_gfi="{str(candidate.is_labeled_gfi).lower()}" '
             f'comments="{candidate.comments_count}" labels=\'{labels_json}\'>\n'
-            f"<untrusted_issue_title>\n{candidate.title}\n</untrusted_issue_title>\n"
-            f"<untrusted_issue_body>\n{candidate.body_preview or 'No description provided.'}\n</untrusted_issue_body>\n"
+            f"<untrusted_issue_title>\n{safe_title}\n</untrusted_issue_title>\n"
+            f"<untrusted_issue_body>\n{safe_body}\n</untrusted_issue_body>\n"
             f"</candidate_issue>"
         )
     return "\n\n".join(blocks)
