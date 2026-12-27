@@ -7,7 +7,7 @@
 
 ## 1. Project Snapshot
 - **Project:** IssuePilot — AI-powered GitHub Issue Triage Assistant
-- **Current Status:** Full-stack GitHub OAuth App migration and pure async Groq (`openai/gpt-oss-120b`) triage pipeline migration complete (session cookie auth, Fernet token encryption, owner-scoped repository/issue routes, PostgreSQL schema synced, parallel `asyncio.gather()` Groq workflow); expanded unit tests remain pending.
+- **Current Status:** Full-stack GitHub OAuth App migration and pure async Groq (`openai/gpt-oss-120b`) triage pipeline migration complete; Good First Issue Finder schemas, deterministic pre-filter service, and Redis caching layer implemented (Groq evaluator and API route pending); expanded test coverage in progress.
 - **Live Deployment Targets:**
   - **Frontend (Vercel):** `https://issue-pilot-psi.vercel.app`
   - **Backend (Render):** `https://issuepilot.onrender.com`
@@ -56,9 +56,11 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - [x] **Database Schema Sync (`repositories.owner_user_id`):** Added idempotent schema sync in `backend/app/database.py` (`create_db_and_tables`) and applied `owner_user_id` (`UUID NOT NULL REFERENCES users(id)`) plus `ix_repositories_owner_user_id` to the live PostgreSQL `repositories` table.
 - [x] **Backend OAuth Session Scoping & PAT Removal:** Added `get_current_user` (`issuepilot_session` cookie -> `verify_session_jwt` -> `User`) in `backend/app/security.py` (reused in `auth.py`, `repos.py`, `issues.py`), removed `pat` from `ConnectRepoRequest` (`repos.py`), scoped all repository/issue reads, deletes, and manual triage triggers strictly to `Repository.owner_user_id == current_user.id` (`404` / `403` on cross-user access), and updated `sync_repository_issues` (`services/sync.py`) to decrypt the owner's stored OAuth token inside an isolated `Session(engine)`.
 - [x] **Pure Async Groq Triage Workflow (`openai/gpt-oss-120b`):** Replaced Google ADK / Gemini pipeline (`agent/agent.py`, `nodes.py`, `tools.py`, `services/triage.py`, removed `agent_runtime_app.py` and `google-adk`/`google-genai` dependencies from `pyproject.toml`/`uv.lock`) with concurrent `asyncio.gather()` execution via `GroqClient`, XML prompt-injection delimiters, degraded per-branch fault tolerance, and owner-decrypted GitHub OAuth token resolution for duplicate issue search.
+- [x] **Good First Issue Finder — Deterministic Scanner & Cache:** Added `GoodFirstIssueScanRequest`, `CandidateGoodFirstIssue`, and `GoodFirstIssueItem` schemas (`backend/app/schemas/good_first_issue.py`), deterministic candidate filtering (`filter_candidate_issues`, excluding PRs, assigned, locked, and `comments > 10` threads while labeling and sorting starter issues first) and graceful Redis candidate caching (`gfi:candidates:{owner}:{name}`, 45-min TTL) in `backend/app/services/good_first_issue.py`, with unit tests in `backend/tests/unit/test_good_first_issue_scanner.py`.
 
 ### Pending / Not Yet Implemented
-- [ ] **Expanded Automated Tests:** Replace `backend/tests/unit/test_dummy.py` with comprehensive unit, API, and security regression tests.
+- [ ] **Good First Issue Finder — AI Evaluator & API Route:** Groq scoring/categorization layer (`GoodFirstIssueItem`) and FastAPI route remain pending.
+- [ ] **Expanded Automated Tests:** Continue expanding unit/API/security regression tests beyond `test_good_first_issue_scanner.py`.
 
 ---
 
