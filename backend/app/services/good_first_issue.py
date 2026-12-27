@@ -8,7 +8,8 @@ from typing import Any
 from pydantic import ValidationError
 from redis.exceptions import RedisError
 
-from app.schemas.good_first_issue import CandidateGoodFirstIssue
+from app.agent.good_first_issue import evaluate_good_first_issues_with_status
+from app.schemas.good_first_issue import CandidateGoodFirstIssue, GoodFirstIssueItem
 from app.security import _get_redis_client
 from app.services.github import GitHubClient
 
@@ -94,6 +95,16 @@ def build_candidates_cache_key(
 ) -> str:
     """Build normalized Redis key for cached deterministic Good First Issue candidates."""
     base_key = f"gfi:candidates:{owner.strip().lower()}:{name.strip().lower()}"
+    if cache_scope:
+        return f"{base_key}:{cache_scope.strip()}"
+    return base_key
+
+
+def build_evaluated_cache_key(
+    owner: str, name: str, cache_scope: str | None = None
+) -> str:
+    """Build normalized Redis key for cached AI-evaluated Good First Issue results."""
+    base_key = f"gfi:evaluated:{owner.strip().lower()}:{name.strip().lower()}"
     if cache_scope:
         return f"{base_key}:{cache_scope.strip()}"
     return base_key
@@ -263,3 +274,93 @@ async def scan_good_first_issue_candidates(
     candidates = filter_candidate_issues(raw_issues, max_issues=bounded_max)
     await _write_cached_candidates(cache_key, bounded_max, candidates)
     return candidates
+
+
+async def _read_cached_evaluated(
+    cache_key: str, max_issues: int
+) -> list[GoodFirstIssueItem] | None:
+    """Read AI-evaluated Good First Issue results from Redis, degrading safely on errors."""
+    redis_client = _get_redis_client()
+    if redis_client is None:
+        return None
+
+    try:
+        raw_payload = await redis_client.get(cache_key)
+        if not raw_payload:
+            return None
+        parsed = json.loads(raw_payload)
+        if not isinstance(parsed, dict):
+            return None
+        if parsed.get("max_issues") != max_issues:
+            return None
+        items = parsed.get("items")
+        if not isinstance(items, list):
+            return None
+        return [GoodFirstIssueItem.model_validate(item) for item in items]
+    except (RedisError, OSError, RuntimeError, json.JSONDecodeError, ValidationError) as exc:
+        logger.warning(
+            "Redis read failed for GFI evaluated cache (%s); bypassing cache.",
+            type(exc).__name__,
+        )
+        return None
+
+
+async def _write_cached_evaluated(
+    cache_key: str,
+    max_issues: int,
+    items: list[GoodFirstIssueItem],
+) -> None:
+    """Write AI-evaluated Good First Issue results to Redis with TTL, degrading safely on errors."""
+    redis_client = _get_redis_client()
+    if redis_client is None:
+        return
+
+    payload = {
+        "max_issues": max_issues,
+        "items": [item.model_dump() for item in items],
+    }
+    try:
+        await redis_client.set(
+            cache_key,
+            json.dumps(payload),
+            ex=_GFI_CACHE_TTL_SECONDS,
+        )
+    except (RedisError, OSError, RuntimeError, TypeError) as exc:
+        logger.warning(
+            "Redis write failed for GFI evaluated cache (%s); continuing without cache.",
+            type(exc).__name__,
+        )
+
+
+async def find_good_first_issues(
+    owner: str,
+    name: str,
+    *,
+    github_token: str,
+    max_issues: int = 30,
+    cache_scope: str | None = None,
+) -> list[GoodFirstIssueItem]:
+    """Return cached or freshly scanned and Groq-evaluated beginner-friendly issues."""
+    clean_owner = _validate_repo_segment(owner, "owner")
+    clean_name = _validate_repo_segment(name, "name")
+    if not github_token or not github_token.strip():
+        raise ValueError("Authenticated GitHub token is required.")
+
+    bounded_max = max(5, min(int(max_issues), 100))
+    evaluated_key = build_evaluated_cache_key(clean_owner, clean_name, cache_scope=cache_scope)
+
+    cached_items = await _read_cached_evaluated(evaluated_key, bounded_max)
+    if cached_items is not None:
+        return cached_items
+
+    candidates = await scan_good_first_issue_candidates(
+        clean_owner,
+        clean_name,
+        github_token=github_token,
+        max_issues=bounded_max,
+        cache_scope=cache_scope,
+    )
+    items, used_fallback = await evaluate_good_first_issues_with_status(candidates)
+    if not used_fallback:
+        await _write_cached_evaluated(evaluated_key, bounded_max, items)
+    return items

@@ -7,7 +7,7 @@
 
 ## 1. Project Snapshot
 - **Project:** IssuePilot — AI-powered GitHub Issue Triage Assistant
-- **Current Status:** Full-stack GitHub OAuth App migration and pure async Groq (`openai/gpt-oss-120b`) triage pipeline migration complete; Good First Issue Finder schemas, deterministic pre-filter service, and Redis caching layer implemented (Groq evaluator and API route pending); expanded test coverage in progress.
+- **Current Status:** Full-stack GitHub OAuth App migration, pure async Groq (`openai/gpt-oss-120b`) triage pipeline migration, and backend Good First Issue Finder (deterministic scanner, Redis cache, batched Groq evaluator, `/api/good-first-issues` API routes) complete; frontend Good First Issue UI and expanded test coverage remain pending.
 - **Live Deployment Targets:**
   - **Frontend (Vercel):** `https://issue-pilot-psi.vercel.app`
   - **Backend (Render):** `https://issuepilot.onrender.com`
@@ -58,9 +58,11 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 - [x] **Pure Async Groq Triage Workflow (`openai/gpt-oss-120b`):** Replaced Google ADK / Gemini pipeline (`agent/agent.py`, `nodes.py`, `tools.py`, `services/triage.py`, removed `agent_runtime_app.py` and `google-adk`/`google-genai` dependencies from `pyproject.toml`/`uv.lock`) with concurrent `asyncio.gather()` execution via `GroqClient`, XML prompt-injection delimiters, degraded per-branch fault tolerance, and owner-decrypted GitHub OAuth token resolution for duplicate issue search.
 - [x] **Good First Issue Finder — Deterministic Scanner & Cache:** Added `GoodFirstIssueScanRequest`, `CandidateGoodFirstIssue`, and `GoodFirstIssueItem` schemas (`backend/app/schemas/good_first_issue.py`), deterministic candidate filtering (`filter_candidate_issues`, excluding PRs, assigned, locked, and `comments > 10` threads while labeling and sorting starter issues first) and graceful Redis candidate caching (`gfi:candidates:{owner}:{name}`, 45-min TTL) in `backend/app/services/good_first_issue.py`, with unit tests in `backend/tests/unit/test_good_first_issue_scanner.py`.
 
+- [x] **Good First Issue Finder — Groq Evaluator & API Routes:** Added batched single-call Groq evaluator `evaluate_good_first_issues` (`backend/app/agent/good_first_issue.py`, shortlist capped at 20, XML `<untrusted_issue_title>`/`<untrusted_issue_body>` delimiters, filtering `Too Complex`, descending `beginner_score` sort, graceful fallback on Groq errors), evaluated Redis caching (`gfi:evaluated:{owner}:{name}` / per-user scope for private repos in `backend/app/services/good_first_issue.py`), and `backend/app/routers/good_first_issues.py` mounted under `/api/good-first-issues` (`POST /scan` with cookie auth + rate limit + repo access check; `GET /curated`) in `backend/app/main.py`.
+
 ### Pending / Not Yet Implemented
-- [ ] **Good First Issue Finder — AI Evaluator & API Route:** Groq scoring/categorization layer (`GoodFirstIssueItem`) and FastAPI route remain pending.
-- [ ] **Expanded Automated Tests:** Continue expanding unit/API/security regression tests beyond `test_good_first_issue_scanner.py`.
+- [ ] **Good First Issue Finder — Frontend UI:** Frontend view consuming `/api/good-first-issues/curated` and `/api/good-first-issues/scan` remains pending.
+- [ ] **Expanded Automated Tests:** Continue expanding unit/API/security regression tests beyond `test_good_first_issue_scanner.py` and `test_good_first_issue_evaluator.py`.
 
 ---
 
@@ -96,7 +98,7 @@ GitHub Webhook / Manual Repo Connect & Sync (/api/webhooks/github, /api/repos/co
 ## 5. Known Issues, Constraints & Next Steps
 - **Known Gaps:** `backend/tests/unit/test_dummy.py` is still a placeholder; legacy `backend/tests/integration/test_agent*.py` still reference removed Google ADK classes; production cross-origin cookies (`Vercel` <-> `Render`) require same-site proxy routing or `SameSite=None; Secure`.
 - **Quota & Cost Constraints:** Groq API calls (`openai/gpt-oss-120b`) are subject to rate limits (`429`) and timeouts (handled via bounded backoff and sanitized status tracking in `GroqClient` / `triage.py`); `tools.py` truncates GitHub search issue snippets to 300 chars (`body_snippet[:300]`).
-- **Active Endpoints:** `/api/auth/*` (`github/login`, `github/callback`, `me`, `logout`), `/api/repos/*`, `/api/issues/*`, `/api/webhooks/github`.
+- **Active Endpoints:** `/api/auth/*` (`github/login`, `github/callback`, `me`, `logout`), `/api/repos/*`, `/api/issues/*`, `/api/webhooks/github`, `/api/good-first-issues/*` (`scan`, `curated`).
 - **Prioritized Next Steps:**
   1. Replace `test_dummy.py` with comprehensive unit/security tests (and pass `--build-arg NEXT_PUBLIC_API_URL=...` for Docker frontend builds).
   2. Wire same-site proxy or `SameSite=None; Secure` for cross-origin production cookies.

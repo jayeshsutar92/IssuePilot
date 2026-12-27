@@ -140,6 +140,7 @@ class Settings:
     RATE_LIMIT_CONNECT_MAX: int = int(os.getenv("RATE_LIMIT_CONNECT_MAX", "10"))
     RATE_LIMIT_WEBHOOK_MAX: int = int(os.getenv("RATE_LIMIT_WEBHOOK_MAX", "60"))
     RATE_LIMIT_TRIAGE_MAX: int = int(os.getenv("RATE_LIMIT_TRIAGE_MAX", "20"))
+    RATE_LIMIT_GFI_SCAN_MAX: int = int(os.getenv("RATE_LIMIT_GFI_SCAN_MAX", "10"))
 
     def __init__(self) -> None:
         validate_database_url(self.DATABASE_URL, self.IS_PRODUCTION)
