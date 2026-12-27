@@ -1,10 +1,11 @@
 import logging
+import secrets
 import uuid
 from typing import List
 from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlmodel import Session
 
 from app.config import settings
@@ -24,6 +25,20 @@ class ConnectRepoRequest(BaseModel):
 
     owner: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
     name: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
+
+    @field_validator("owner", "name", mode="before")
+    @classmethod
+    def _strip_segment(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("owner", "name")
+    @classmethod
+    def _reject_dot_segments(cls, value: str) -> str:
+        if value in {".", ".."}:
+            raise ValueError("Invalid repository identifier segment.")
+        return value
 
 
 class RepoResponse(BaseModel):
@@ -105,6 +120,8 @@ async def connect_repository(
                 status_code=403,
                 detail="Repository is already connected to another account.",
             )
+        if not existing_repo.webhook_secret:
+            existing_repo.webhook_secret = secrets.token_hex(32)
         existing_repo.is_active = True
         db.add(existing_repo)
         db.commit()
@@ -119,12 +136,13 @@ async def connect_repository(
         )
         return existing_repo
 
-    # 3. Create repository record owned by current_user
+    # 3. Create repository record owned by current_user with per-repo webhook secret
     new_repo = Repository(
         owner_user_id=current_user.id,
         owner=request.owner,
         name=request.name,
         github_id=github_id,
+        webhook_secret=secrets.token_hex(32),
         is_active=True,
     )
     db.add(new_repo)

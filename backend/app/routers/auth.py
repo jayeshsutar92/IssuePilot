@@ -24,6 +24,7 @@ from app.security import (
     encrypt_token,
     enforce_rate_limit,
     get_current_user,
+    revoke_session_jwt,
 )
 
 logger = logging.getLogger(__name__)
@@ -134,7 +135,7 @@ async def github_login(request: Request):
         {
             "client_id": settings.GITHUB_CLIENT_ID,
             "redirect_uri": settings.GITHUB_OAUTH_REDIRECT_URI,
-            "scope": "read:user repo",
+            "scope": "read:user public_repo",
             "state": state,
         }
     )
@@ -346,8 +347,12 @@ async def get_current_user_profile(
 
 
 @router.post("/logout", response_model=LogoutResponse)
-async def logout(response: Response):
-    """Clear the session cookie."""
+async def logout(request: Request, response: Response):
+    """Revoke the active session JWT and clear the session cookie."""
+    session_token = request.cookies.get(_SESSION_COOKIE_NAME)
+    if session_token:
+        await revoke_session_jwt(session_token)
+
     response.delete_cookie(
         key=_SESSION_COOKIE_NAME,
         path="/",

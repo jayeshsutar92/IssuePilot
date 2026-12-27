@@ -6,7 +6,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { ThemeToggle } from "../ThemeToggle";
 import { useAuth } from "@/context/AuthContext";
-import { GITHUB_LOGIN_URL } from "@/lib/auth";
+import { GITHUB_LOGIN_URL, isTrustedGitHubAvatarUrl } from "@/lib/auth";
 import {
   fetchCuratedStarterRepos,
   parseRepoInput,
@@ -291,7 +291,7 @@ export default function ExplorePage() {
         <div className="flex items-center space-x-3 text-xs text-slate-500 dark:text-zinc-500">
           <ThemeToggle />
           <div className="flex items-center space-x-2 pl-3 border-l border-slate-200 dark:border-zinc-800">
-            {user.avatar_url && /^https?:\/\//i.test(user.avatar_url) ? (
+            {isTrustedGitHubAvatarUrl(user.avatar_url) ? (
               <Image
                 src={user.avatar_url}
                 alt={`${user.username} avatar`}

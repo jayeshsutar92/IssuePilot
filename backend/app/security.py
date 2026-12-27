@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import hashlib
 import hmac
 import ipaddress
 import logging
@@ -7,7 +8,7 @@ import math
 import threading
 import time
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 import jwt
 import redis.asyncio as aioredis
@@ -60,21 +61,22 @@ def decrypt_token(cipher: str) -> str:
 
 
 def create_session_jwt(user_id: uuid.UUID) -> str:
-    """Sign an HS256 session JWT containing the authenticated user's UUID."""
+    """Sign an HS256 session JWT containing the authenticated user's UUID and unique jti."""
     secret = settings.SESSION_JWT_SECRET
     if not secret:
         raise RuntimeError("SESSION_JWT_SECRET is not configured.")
     now = datetime.datetime.now(datetime.timezone.utc)
     payload = {
         "sub": str(user_id),
+        "jti": uuid.uuid4().hex,
         "iat": now,
         "exp": now + datetime.timedelta(hours=settings.SESSION_JWT_EXPIRE_HOURS),
     }
     return jwt.encode(payload, secret, algorithm="HS256")
 
 
-def verify_session_jwt(token: str) -> uuid.UUID:
-    """Verify an HS256 session JWT and return the authenticated user's UUID."""
+def _decode_session_payload(token: str) -> dict[str, Any]:
+    """Decode and validate an HS256 session JWT payload."""
     secret = settings.SESSION_JWT_SECRET
     if not secret:
         logger.error("SESSION_JWT_SECRET is not configured; denying session verification.")
@@ -95,13 +97,70 @@ def verify_session_jwt(token: str) -> uuid.UUID:
             algorithms=["HS256"],
             options={"require": ["sub", "exp"]},
         )
-        return uuid.UUID(str(payload["sub"]))
-    except (jwt.PyJWTError, ValueError, KeyError, TypeError):
+        uuid.UUID(str(payload["sub"]))
+        return payload
+    except (jwt.PyJWTError, ValueError, KeyError, TypeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired session.",
             headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+def verify_session_jwt(token: str) -> uuid.UUID:
+    """Verify an HS256 session JWT and return the authenticated user's UUID."""
+    payload = _decode_session_payload(token)
+    return uuid.UUID(str(payload["sub"]))
+
+
+def _jwt_revocation_key(payload: dict[str, Any], raw_token: str) -> str:
+    jti = payload.get("jti")
+    if isinstance(jti, str) and jti.strip():
+        return f"revoked_jwt:{jti.strip()}"
+    digest = hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
+    return f"revoked_jwt:sha256:{digest}"
+
+
+async def revoke_session_jwt(token: str) -> None:
+    """Store a revoked JWT identifier in Redis until its remaining expiry."""
+    if not token or not token.strip():
+        return
+    try:
+        payload = _decode_session_payload(token)
+    except HTTPException:
+        return
+
+    exp_raw = payload.get("exp")
+    if not isinstance(exp_raw, (int, float)):
+        return
+    remaining_ttl = max(1, int(exp_raw - time.time()))
+    client = _get_redis_client()
+    if client is None:
+        return
+
+    try:
+        await client.set(_jwt_revocation_key(payload, token), "1", ex=remaining_ttl)
+    except (RedisError, OSError, RuntimeError) as exc:
+        logger.warning(
+            "Redis unavailable while revoking session JWT (%s); degrading safely.",
+            type(exc).__name__,
         )
+
+
+async def is_session_jwt_revoked(payload: dict[str, Any], raw_token: str) -> bool:
+    """Check whether a verified session JWT has been revoked in Redis."""
+    client = _get_redis_client()
+    if client is None:
+        return False
+    try:
+        val = await client.get(_jwt_revocation_key(payload, raw_token))
+        return val == "1"
+    except (RedisError, OSError, RuntimeError) as exc:
+        logger.warning(
+            "Redis unavailable while checking JWT revocation (%s); degrading safely.",
+            type(exc).__name__,
+        )
+        return False
 
 
 async def get_current_user(
@@ -117,7 +176,15 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user_id = verify_session_jwt(session_token)
+    payload = _decode_session_payload(session_token)
+    if await is_session_jwt_revoked(payload, session_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user_id = uuid.UUID(str(payload["sub"]))
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(

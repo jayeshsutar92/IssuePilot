@@ -11,6 +11,7 @@ from app.services.github import GitHubClient
 from app.services.triage import run_issue_triage
 
 logger = logging.getLogger(__name__)
+_MAX_TRIAGE_ISSUES_PER_SYNC = 15
 
 
 async def sync_repository_issues(
@@ -87,8 +88,16 @@ async def sync_repository_issues(
                 if not db_issue.triaged_at:
                     issues_to_triage.append((issue_number, title, body))
 
-        # Trigger triage outside the sync session (each triage opens its own DB session)
-        for issue_number, title, body in issues_to_triage:
+        # Trigger triage outside the sync session, capped to prevent Groq quota bursts on large repos
+        if len(issues_to_triage) > _MAX_TRIAGE_ISSUES_PER_SYNC:
+            logger.info(
+                "Capping initial sync triage for %s/%s from %s to %s most recent issues.",
+                owner,
+                name,
+                len(issues_to_triage),
+                _MAX_TRIAGE_ISSUES_PER_SYNC,
+            )
+        for issue_number, title, body in issues_to_triage[:_MAX_TRIAGE_ISSUES_PER_SYNC]:
             try:
                 await run_issue_triage(
                     repo_id=repo_id,

@@ -8,6 +8,24 @@ export interface User {
   avatar_url: string | null;
 }
 
+export function isTrustedGitHubAvatarUrl(
+  url: string | null | undefined,
+): url is string {
+  if (!url) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url.trim());
+    return (
+      parsed.protocol === "https:" &&
+      (parsed.hostname === "avatars.githubusercontent.com" ||
+        parsed.hostname.endsWith(".githubusercontent.com"))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchCurrentUser(signal?: AbortSignal): Promise<User | null> {
   const res = await apiFetch("/api/auth/me", { signal });
   if (res.status === 401 || !res.ok) {

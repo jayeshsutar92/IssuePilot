@@ -1,16 +1,30 @@
+import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from redis.exceptions import RedisError
 from starlette.requests import Request
 
 from app.agent.good_first_issue import _format_batched_candidates_prompt
-from app.agent.nodes import _format_untrusted_issue
+from app.agent.nodes import _MAX_ISSUE_BODY_CHARS, _format_untrusted_issue
 from app.config import settings, validate_oauth_settings
+from app.database import get_session
+from app.main import app
+from app.models import User
 from app.routers.auth import _is_cookie_secure
+from app.routers.repos import ConnectRepoRequest
 from app.schemas.good_first_issue import CandidateGoodFirstIssue
-from app.security import _memory_rate_limits, enforce_rate_limit, get_client_ip
+from app.security import (
+    SESSION_COOKIE_NAME,
+    _memory_rate_limits,
+    create_session_jwt,
+    enforce_rate_limit,
+    get_client_ip,
+)
+from app.services.github import GitHubClient
 
 
 def _make_request(
@@ -152,3 +166,136 @@ def test_xml_prompt_escaping_prevents_tag_and_attribute_breakout() -> None:
     assert formatted_gfi.count("</untrusted_issue_body>") == 1
     assert "&lt;/untrusted_issue_body&gt;" in formatted_gfi
     assert "&#x27;" in formatted_gfi
+
+
+def test_webhook_rejects_invalid_signature_before_json_or_db(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "GITHUB_WEBHOOK_SECRET", "top_secret_webhook")
+    mock_db = MagicMock()
+
+    def override_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        # Send intentionally malformed JSON with invalid HMAC signature
+        resp = client.post(
+            "/api/webhooks/github",
+            content=b"{not-valid-json",
+            headers={
+                "X-GitHub-Event": "issues",
+                "X-Hub-Signature-256": "sha256=" + ("0" * 64),
+            },
+        )
+        assert resp.status_code == 401
+        mock_db.query.assert_not_called()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_revoked_jwt_after_logout_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "SESSION_JWT_SECRET", "unit_test_jwt_secret_value_12345")
+    user_id = uuid.uuid4()
+    token = create_session_jwt(user_id)
+
+    stored_revocations: dict[str, str] = {}
+
+    async def fake_set(key: str, val: str, ex: int | None = None) -> None:
+        stored_revocations[key] = val
+
+    async def fake_get(key: str) -> str | None:
+        return stored_revocations.get(key)
+
+    redis_mock = MagicMock()
+    redis_mock.set = AsyncMock(side_effect=fake_set)
+    redis_mock.get = AsyncMock(side_effect=fake_get)
+
+    fake_user = User(
+        id=user_id,
+        github_id=98765,
+        username="octo",
+        avatar_url=None,
+        encrypted_github_token="cipher",
+    )
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.first.return_value = fake_user
+
+    def override_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        with patch("app.security._get_redis_client", return_value=redis_mock):
+            client = TestClient(app)
+            client.cookies.set(SESSION_COOKIE_NAME, token)
+
+            me_before = client.get("/api/auth/me")
+            assert me_before.status_code == 200
+
+            logout_resp = client.post("/api/auth/logout")
+            assert logout_resp.status_code == 200
+            assert len(stored_revocations) == 1
+
+            # Replay the same stolen/logged-out JWT cookie
+            me_after = client.get("/api/auth/me", cookies={SESSION_COOKIE_NAME: token})
+            assert me_after.status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_github_client_does_not_fallback_to_global_pat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "GITHUB_PAT", "ghp_global_fallback_should_never_be_used")
+    client = GitHubClient(pat=None)
+    assert client.pat is None
+    assert "Authorization" not in client.headers
+
+
+def test_nodes_truncates_oversized_issue_body() -> None:
+    oversized_body = "B" * (_MAX_ISSUE_BODY_CHARS + 5000)
+    formatted = _format_untrusted_issue("Short title", oversized_body)
+    assert "...[truncated]" in formatted
+    assert len(formatted) < _MAX_ISSUE_BODY_CHARS + 500
+
+
+def test_connect_repo_request_rejects_dot_segments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ValidationError):
+        ConnectRepoRequest(owner="foo", name="..")
+    with pytest.raises(ValidationError):
+        ConnectRepoRequest(owner=".", name="bar")
+
+    monkeypatch.setattr(settings, "SESSION_JWT_SECRET", "unit_test_jwt_secret_value_12345")
+    user_id = uuid.uuid4()
+    token = create_session_jwt(user_id)
+    fake_user = User(
+        id=user_id,
+        github_id=11111,
+        username="octo",
+        avatar_url=None,
+        encrypted_github_token="cipher",
+    )
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.first.return_value = fake_user
+
+    def override_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        with patch("app.security._get_redis_client", return_value=None):
+            client = TestClient(app)
+            resp = client.post(
+                "/api/repos/connect",
+                json={"owner": "foo", "name": ".."},
+                cookies={SESSION_COOKIE_NAME: token},
+            )
+            assert resp.status_code == 422
+    finally:
+        app.dependency_overrides.clear()

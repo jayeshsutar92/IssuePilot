@@ -26,17 +26,10 @@ async def github_search_issues(
     try:
         client = GitHubClient(pat=github_token)
         if not client.pat:
-            # Return mock results for offline/local evaluation stability
             return {
-                "status": "success",
-                "results": [
-                    {
-                        "number": 42,
-                        "title": "Database connection timeout during startup",
-                        "state": "open",
-                        "body_snippet": "Getting operational error database connection timeout when starting the server. Tested on Postgres 15.",
-                    }
-                ],
+                "status": "skipped",
+                "message": "GitHub access token unavailable; duplicate issue search skipped.",
+                "results": [],
             }
 
         results = await client.search_issues(owner=owner, repo=repo, query=query)

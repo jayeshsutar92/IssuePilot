@@ -7,6 +7,7 @@ from redis.exceptions import RedisError
 from sqlmodel import Session
 
 from app.agent.agent import run_triage_workflow
+from app.agent.groq_client import GroqClientError
 from app.database import engine
 from app.models import IssueTriage, Repository, User
 from app.security import _get_redis_client, decrypt_token
@@ -126,6 +127,11 @@ async def run_issue_triage(
             await set_triage_status(issue_record.id, "running")
 
             resolved_token = github_token or _resolve_repo_owner_token(db_session, repo_id)
+            if not resolved_token:
+                logger.warning(
+                    "Owner GitHub OAuth token unavailable for repo %s during triage; skipping GitHub duplicate lookup.",
+                    repo_id,
+                )
 
             triage_result = await run_triage_workflow(
                 issue_number=issue_number,
@@ -154,13 +160,18 @@ async def run_issue_triage(
             return issue_record
 
         except Exception as exc:
-            logger.error(
-                "Error during triage for issue #%s (%s: %s)",
-                issue_number,
-                type(exc).__name__,
-                exc,
-                exc_info=True,
-            )
+            if isinstance(exc, GroqClientError):
+                logger.error(
+                    "Groq triage error for issue #%s (%s).",
+                    issue_number,
+                    type(exc).__name__,
+                )
+            else:
+                logger.error(
+                    "Unexpected error during triage for issue #%s (%s).",
+                    issue_number,
+                    type(exc).__name__,
+                )
             if issue_record is not None:
                 await set_triage_status(
                     issue_record.id, "failed", _classify_triage_error(exc)

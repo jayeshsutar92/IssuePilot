@@ -65,11 +65,21 @@ async def github_webhook_receiver(
         max_requests=settings.RATE_LIMIT_WEBHOOK_MAX,
     )
 
-    # Read raw request bytes BEFORE parsing JSON so HMAC verification uses exact wire bytes
+    # Read raw request bytes BEFORE parsing JSON or querying DB
     raw_body = await request.body()
 
     if not x_hub_signature_256 or not x_hub_signature_256.startswith("sha256="):
         raise HTTPException(status_code=401, detail="Missing or invalid webhook signature.")
+
+    webhook_secret = settings.GITHUB_WEBHOOK_SECRET
+    if not webhook_secret:
+        raise HTTPException(
+            status_code=403,
+            detail="Webhook signature verification is not configured.",
+        )
+
+    if not _verify_github_signature(raw_body, x_hub_signature_256, webhook_secret):
+        raise HTTPException(status_code=401, detail="Invalid webhook signature.")
 
     try:
         raw_payload = json.loads(raw_body.decode("utf-8"))
@@ -89,16 +99,6 @@ async def github_webhook_receiver(
             )
             .first()
         )
-
-    # Require per-repo webhook_secret or configured GITHUB_WEBHOOK_SECRET; fail closed
-    webhook_secret = (
-        repo.webhook_secret if repo and repo.webhook_secret else settings.GITHUB_WEBHOOK_SECRET
-    )
-    if not webhook_secret:
-        raise HTTPException(status_code=403, detail="Webhook signature verification is not configured.")
-
-    if not _verify_github_signature(raw_body, x_hub_signature_256, webhook_secret):
-        raise HTTPException(status_code=401, detail="Invalid webhook signature.")
 
     if repo is not None:
         await enforce_rate_limit(

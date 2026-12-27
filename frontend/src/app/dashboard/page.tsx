@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { ThemeToggle } from "../ThemeToggle";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { GITHUB_LOGIN_URL } from "@/lib/auth";
+import { GITHUB_LOGIN_URL, isTrustedGitHubAvatarUrl } from "@/lib/auth";
 
 // Types
 interface Repository {
@@ -520,7 +520,7 @@ ${response}`;
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
             <span className="hidden sm:inline">API Connected</span>
             <div className="flex items-center space-x-2 pl-3 border-l border-slate-200 dark:border-zinc-800">
-              {user.avatar_url && /^https?:\/\//i.test(user.avatar_url) ? (
+              {isTrustedGitHubAvatarUrl(user.avatar_url) ? (
                 <Image
                   src={user.avatar_url}
                   alt={`${user.username} avatar`}

@@ -1,27 +1,25 @@
 import logging
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import httpx
-
-from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 
 class GitHubClient:
     def __init__(self, pat: Optional[str] = None):
-        raw_pat = pat or settings.GITHUB_PAT
         self.pat = None
 
-        if raw_pat:
-            clean_pat = raw_pat.strip()
+        if pat:
+            clean_pat = pat.strip()
             if not clean_pat.isascii():
-                logger.warning("Rejected GitHub PAT containing non-ASCII characters.")
+                logger.warning("Rejected GitHub token containing non-ASCII characters.")
                 raise ValueError(
-                    "The provided GitHub Personal Access Token contains invalid non-ASCII characters. "
-                    "Please check your .env file or input for hidden characters or accidental pastes."
+                    "The provided GitHub access token contains invalid non-ASCII characters."
                 )
-            self.pat = clean_pat
+            if clean_pat:
+                self.pat = clean_pat
 
         self.headers = {
             "Accept": "application/vnd.github+json",
@@ -52,8 +50,10 @@ class GitHubClient:
         self, owner: str, repo: str, state: str = "open", per_page: int = 100
     ) -> List[Dict[str, Any]]:
         """Fetch issues for a specific repository."""
+        safe_owner = quote(owner.strip(), safe="")
+        safe_repo = quote(repo.strip(), safe="")
         response = await self.client.get(
-            f"https://api.github.com/repos/{owner}/{repo}/issues",
+            f"https://api.github.com/repos/{safe_owner}/{safe_repo}/issues",
             params={"state": state, "per_page": per_page},
         )
         if response.status_code == 200:
@@ -101,8 +101,10 @@ class GitHubClient:
 
     async def get_issue(self, owner: str, repo: str, issue_number: int) -> Dict[str, Any]:
         """Fetch a specific issue."""
+        safe_owner = quote(owner.strip(), safe="")
+        safe_repo = quote(repo.strip(), safe="")
         response = await self.client.get(
-            f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}"
+            f"https://api.github.com/repos/{safe_owner}/{safe_repo}/issues/{issue_number}"
         )
         if response.status_code == 200:
             return response.json()
